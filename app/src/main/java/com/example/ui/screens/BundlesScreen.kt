@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -8,6 +12,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,15 +35,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,7 +57,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -77,7 +82,7 @@ import com.example.data.CameraEventEntity
 import com.example.ui.ActiveSimulationState
 import com.example.ui.components.AppIconBadge
 import com.example.ui.components.CameraThumbnail
-import com.example.ui.components.ScoreChip
+import com.example.ui.components.PriorityPill
 import com.example.ui.components.formatExactTime
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.components.formatWindowDuration
@@ -87,7 +92,6 @@ import com.example.ui.theme.ClearEmerald
 import com.example.ui.theme.CoralContainer
 import com.example.ui.theme.ElevatedContainer
 import com.example.ui.theme.GraphiteContainer
-import com.example.ui.theme.InfoSky
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SlateSurface
@@ -100,14 +104,17 @@ fun BundlesScreen(
     activeRulesCount: Int,
     totalAlertsFolded: Int,
     notificationsSaved: Int,
+    hasNotificationPermission: Boolean,
+    cameraOrderPreview: String,
     nowMillis: Long,
     activeSimulation: ActiveSimulationState?,
+    onPermissionResult: () -> Unit,
     onToggleExpand: (bundleId: String, currentlyExpanded: Boolean) -> Unit,
     onDismissBundle: (bundleId: String, title: String) -> Unit,
     onOpenApp: (packageName: String, appName: String) -> Unit,
-    onReanalyze: (bundleId: String) -> Unit,
-    onSummarizeNow: (bundleId: String) -> Unit,
+    onReapplyPriority: (bundleId: String) -> Unit,
     onInspectEvent: (bundleId: String, event: CameraEventEntity) -> Unit,
+    onGoToRules: () -> Unit,
     onGoToSimulate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -144,7 +151,13 @@ fun BundlesScreen(
 
         if (bundles.isEmpty()) {
             item(key = "empty_state") {
-                EmptyBundlesCard(onGoToSimulate = onGoToSimulate)
+                FreshSetupCard(
+                    hasNotificationPermission = hasNotificationPermission,
+                    activeRulesCount = activeRulesCount,
+                    cameraOrderPreview = cameraOrderPreview,
+                    onPermissionResult = onPermissionResult,
+                    onGoToRules = onGoToRules
+                )
             }
         } else {
             items(
@@ -196,8 +209,7 @@ fun BundlesScreen(
                             nowMillis = nowMillis,
                             onToggleExpand = { onToggleExpand(item.bundle.id, item.bundle.isExpanded) },
                             onOpenApp = { onOpenApp(item.bundle.packageName, item.bundle.appName) },
-                            onReanalyze = { onReanalyze(item.bundle.id) },
-                            onSummarizeNow = { onSummarizeNow(item.bundle.id) },
+                            onReapplyPriority = { onReapplyPriority(item.bundle.id) },
                             onInspectEvent = { ev -> onInspectEvent(item.bundle.id, ev) }
                         )
                     }
@@ -290,31 +302,32 @@ private fun BundlesHeader(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        if (bundleCount > 0) {
+            Spacer(modifier = Modifier.height(14.dp))
 
-        // Compact calm telemetry strip
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            MetricPill(
-                label = "Bundles",
-                value = bundleCount.toString(),
-                accent = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f)
-            )
-            MetricPill(
-                label = "Folded Alerts",
-                value = totalAlertsFolded.toString(),
-                accent = SignalAmber,
-                modifier = Modifier.weight(1f)
-            )
-            MetricPill(
-                label = "Clutter Saved",
-                value = notificationsSaved.toString(),
-                accent = ClearEmerald,
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                MetricPill(
+                    label = "Bundles",
+                    value = bundleCount.toString(),
+                    accent = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricPill(
+                    label = "Folded Alerts",
+                    value = totalAlertsFolded.toString(),
+                    accent = SignalAmber,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricPill(
+                    label = "Clutter Saved",
+                    value = notificationsSaved.toString(),
+                    accent = ClearEmerald,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
         AnimatedVisibility(visible = activeSimulation != null) {
@@ -404,8 +417,7 @@ private fun AlertBundleCard(
     nowMillis: Long,
     onToggleExpand: () -> Unit,
     onOpenApp: () -> Unit,
-    onReanalyze: () -> Unit,
-    onSummarizeNow: () -> Unit,
+    onReapplyPriority: () -> Unit,
     onInspectEvent: (CameraEventEntity) -> Unit
 ) {
     val bundle = item.bundle
@@ -413,9 +425,8 @@ private fun AlertBundleCard(
     val best = item.bestEvent
     val appAccent = Color(bundle.accentHex)
     val isCollecting = bundle.status == BundleStatus.COLLECTING
-    val isAnalyzing = bundle.status == BundleStatus.ANALYZING
     val borderColor = when {
-        isAnalyzing || isCollecting -> SignalAmber.copy(alpha = 0.65f)
+        isCollecting -> SignalAmber.copy(alpha = 0.65f)
         bundle.isExpanded -> appAccent.copy(alpha = 0.45f)
         else -> SteelBorder
     }
@@ -436,7 +447,7 @@ private fun AlertBundleCard(
             .testTag("bundle_card_${bundle.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Hero winning thumbnail with anchored app badge & status chips
+            // Hero winning thumbnail selected by camera title priority order
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -447,12 +458,10 @@ private fun AlertBundleCard(
             ) {
                 CameraThumbnail(
                     imageRef = best?.imageRef.orEmpty(),
-                    contentDescription = best?.let { "${it.cameraZone} best thumbnail" }
-                        ?: bundle.title,
+                    contentDescription = best?.let { "${it.cameraZone} thumbnail" } ?: bundle.title,
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Soft dark scrim for top badges and bottom title contrast
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -466,7 +475,7 @@ private fun AlertBundleCard(
                         )
                 )
 
-                // Top-left anchored original app icon badge + name pill
+                // Source app icon badge
                 Surface(
                     color = ObsidianCanvas.copy(alpha = 0.78f),
                     shape = RoundedCornerShape(12.dp),
@@ -494,13 +503,8 @@ private fun AlertBundleCard(
                     }
                 }
 
-                // Top-right winning frame badge
+                // Winning camera title priority badge
                 val (badgeText, badgeColor, badgeIcon) = when {
-                    isAnalyzing -> Triple(
-                        stringResource(R.string.badge_analyzing),
-                        SignalAmber,
-                        Icons.Rounded.AutoAwesome
-                    )
                     isCollecting -> Triple(
                         stringResource(R.string.badge_collecting),
                         SignalAmber,
@@ -511,10 +515,15 @@ private fun AlertBundleCard(
                         SignalAmber,
                         Icons.Rounded.PushPin
                     )
-                    else -> Triple(
-                        stringResource(R.string.badge_best_frame),
+                    best != null && best.priorityRank > 0 -> Triple(
+                        "#${best.priorityRank} ${best.cameraZone}",
                         ClearEmerald,
-                        Icons.Rounded.AutoAwesome
+                        Icons.Rounded.FormatListNumbered
+                    )
+                    else -> Triple(
+                        best?.cameraZone ?: "Latest",
+                        SignalAmber,
+                        Icons.Rounded.NotificationsActive
                     )
                 }
 
@@ -529,20 +538,12 @@ private fun AlertBundleCard(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                     ) {
-                        if (isAnalyzing) {
-                            CircularProgressIndicator(
-                                color = ObsidianCanvas,
-                                strokeWidth = 1.8.dp,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = badgeIcon,
-                                contentDescription = null,
-                                tint = ObsidianCanvas,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = badgeIcon,
+                            contentDescription = null,
+                            tint = ObsidianCanvas,
+                            modifier = Modifier.size(13.dp)
+                        )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = badgeText,
@@ -553,7 +554,6 @@ private fun AlertBundleCard(
                     }
                 }
 
-                // Bottom hero overlay: bundle count + camera winner + relative time
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -599,7 +599,7 @@ private fun AlertBundleCard(
                 }
             }
 
-            // Card summary body
+            // Summary body
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -615,11 +615,11 @@ private fun AlertBundleCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (best != null && best.overallScore > 0) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ScoreChip("FACE", best.faceScore, ClearEmerald)
-                            ScoreChip("BODY", best.bodyScore, SignalAmber)
-                        }
+                    if (best != null && best.priorityRank > 0) {
+                        PriorityPill(
+                            label = "Cover: ${best.matchLabel}",
+                            accent = ClearEmerald
+                        )
                     }
                 }
 
@@ -631,7 +631,7 @@ private fun AlertBundleCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(5.dp))
 
                 Text(
                     text = bundle.selectionRationale,
@@ -672,48 +672,8 @@ private fun AlertBundleCard(
                     )
                 }
 
-                if (!bundle.aiErrorMessage.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        color = CoralContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, AlertCoral.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = AlertCoral,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = bundle.aiErrorMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = onReanalyze,
-                                modifier = Modifier.testTag("retry_ai_${bundle.id}")
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.action_retry_ai),
-                                    color = SignalAmber
-                                )
-                            }
-                        }
-                    }
-                }
-
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Primary action strip
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -746,19 +706,18 @@ private fun AlertBundleCard(
                     }
 
                     OutlinedButton(
-                        onClick = if (isCollecting) onSummarizeNow else onReanalyze,
-                        enabled = !isAnalyzing,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, SteelBorder),
+                        onClick = onReapplyPriority,
+                        border = BorderStroke(1.dp, SteelBorder),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .height(48.dp)
-                            .testTag("ai_action_${bundle.id}")
+                            .testTag("reapply_priority_${bundle.id}")
                     ) {
                         Icon(
-                            imageVector = if (isCollecting) Icons.Rounded.AutoAwesome else Icons.Rounded.Refresh,
+                            imageVector = Icons.Rounded.FormatListNumbered,
                             contentDescription = null,
-                            tint = if (isAnalyzing) MaterialTheme.colorScheme.onSurfaceVariant else SignalAmber,
+                            tint = SignalAmber,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
@@ -766,14 +725,10 @@ private fun AlertBundleCard(
                             text = if (isCollecting) {
                                 stringResource(R.string.action_summarize_now)
                             } else {
-                                stringResource(R.string.action_reanalyze_ai)
+                                stringResource(R.string.action_reapply_priority)
                             },
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (isAnalyzing) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1
                         )
                     }
@@ -782,7 +737,6 @@ private fun AlertBundleCard(
                 Spacer(modifier = Modifier.height(8.dp))
                 HorizontalDivider(color = SteelBorder)
 
-                // Expand / collapse timeline toggle bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -798,7 +752,7 @@ private fun AlertBundleCard(
                         text = if (bundle.isExpanded) {
                             stringResource(R.string.action_collapse_timeline)
                         } else {
-                            "${stringResource(R.string.action_expand_timeline)} (${events.size} frames)"
+                            "${stringResource(R.string.action_expand_timeline)} (${events.size} alerts)"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = SignalAmber
@@ -813,7 +767,6 @@ private fun AlertBundleCard(
                     )
                 }
 
-                // Expandable camera timeline with thumbnails
                 AnimatedVisibility(
                     visible = bundle.isExpanded,
                     enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
@@ -865,7 +818,6 @@ private fun TimelineEventRow(
             .testTag("timeline_event_${event.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Vertical timeline rail + node
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.width(22.dp)
@@ -892,7 +844,6 @@ private fun TimelineEventRow(
 
         Spacer(modifier = Modifier.width(6.dp))
 
-        // Thumbnail preview
         Box(
             modifier = Modifier
                 .width(86.dp)
@@ -918,7 +869,7 @@ private fun TimelineEventRow(
                         .padding(3.dp)
                 ) {
                     Text(
-                        text = if (isManual) "PIN" else "BEST",
+                        text = if (isManual) "PIN" else "COVER",
                         style = MaterialTheme.typography.labelSmall,
                         color = ObsidianCanvas,
                         fontWeight = FontWeight.Bold,
@@ -950,81 +901,148 @@ private fun TimelineEventRow(
                 )
             }
             Text(
-                text = event.aiNote.ifBlank { event.caption },
+                text = event.caption,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (event.overallScore > 0) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    ScoreChip("F", event.faceScore, ClearEmerald)
-                    ScoreChip("B", event.bodyScore, SignalAmber)
-                    ScoreChip("S", event.sharpnessScore, InfoSky)
+            Spacer(modifier = Modifier.height(4.dp))
+            PriorityPill(
+                label = if (event.priorityRank > 0) "Priority #${event.priorityRank}" else "Unranked",
+                accent = when {
+                    isBest -> ClearEmerald
+                    event.priorityRank > 0 -> SignalAmber
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
-            }
+            )
         }
     }
 }
 
 @Composable
-private fun EmptyBundlesCard(onGoToSimulate: () -> Unit) {
+private fun FreshSetupCard(
+    hasNotificationPermission: Boolean,
+    activeRulesCount: Int,
+    cameraOrderPreview: String,
+    onPermissionResult: () -> Unit,
+    onGoToRules: () -> Unit
+) {
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        onPermissionResult()
+    }
+
     Surface(
         color = SlateSurface,
         shape = RoundedCornerShape(22.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .padding(top = 8.dp)
             .border(1.dp, SteelBorder, RoundedCornerShape(22.dp))
     ) {
         Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 28.dp, vertical = 38.dp)
+                .padding(horizontal = 20.dp, vertical = 24.dp)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(AmberContainer)
-                    .border(1.dp, SignalAmber.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shield,
-                    contentDescription = null,
-                    tint = SignalAmber,
-                    modifier = Modifier.size(34.dp)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(AmberContainer)
+                        .border(1.dp, SignalAmber.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = SignalAmber,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = stringResource(R.string.bundles_empty_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.bundles_empty_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
             }
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = stringResource(R.string.bundles_empty_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = stringResource(R.string.bundles_empty_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            )
+
             Spacer(modifier = Modifier.height(20.dp))
+
+            SetupStepRow(
+                icon = if (hasNotificationPermission) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
+                title = "System Notifications",
+                subtitle = if (hasNotificationPermission) {
+                    "Ready to show grouped camera summaries"
+                } else {
+                    "Allow notifications to receive folded alerts"
+                },
+                isComplete = hasNotificationPermission,
+                actionLabel = if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "Allow" else null,
+                onAction = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            SetupStepRow(
+                icon = Icons.Rounded.FormatListNumbered,
+                title = "Camera Title Order",
+                subtitle = cameraOrderPreview.ifBlank { "Add your camera notification titles" },
+                isComplete = cameraOrderPreview.isNotBlank(),
+                actionLabel = "Edit",
+                onAction = onGoToRules
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            SetupStepRow(
+                icon = Icons.Rounded.Tune,
+                title = "App Bundling Rules",
+                subtitle = if (activeRulesCount > 0) {
+                    "$activeRulesCount active rule${if (activeRulesCount == 1) "" else "s"} ready"
+                } else {
+                    "Enable Eufy Security or another app rule"
+                },
+                isComplete = activeRulesCount > 0,
+                actionLabel = "Set Up",
+                onAction = onGoToRules
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
             Button(
-                onClick = onGoToSimulate,
+                onClick = onGoToRules,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = SignalAmber,
                     contentColor = ObsidianCanvas
                 ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
+                    .fillMaxWidth()
                     .height(48.dp)
-                    .testTag("empty_launch_simulator_button")
+                    .testTag("empty_open_rules_button")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
+                    imageVector = Icons.Rounded.Tune,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
@@ -1033,6 +1051,73 @@ private fun EmptyBundlesCard(onGoToSimulate: () -> Unit) {
                     text = stringResource(R.string.bundles_empty_cta),
                     style = MaterialTheme.typography.labelLarge
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupStepRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    isComplete: Boolean,
+    actionLabel: String?,
+    onAction: () -> Unit
+) {
+    Surface(
+        color = ElevatedContainer,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                1.dp,
+                if (isComplete) ClearEmerald.copy(alpha = 0.25f) else SteelBorder,
+                RoundedCornerShape(14.dp)
+            )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isComplete) ClearEmerald else SignalAmber,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (actionLabel != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onAction,
+                    border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.45f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SignalAmber
+                    )
+                }
             }
         }
     }

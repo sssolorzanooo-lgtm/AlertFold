@@ -17,17 +17,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AppIconKey
 import com.example.data.AppRuleEntity
+import com.example.data.CameraPriorityEntity
 import com.example.data.ThumbnailPriority
 import com.example.ui.components.AppIconBadge
 import com.example.ui.components.formatWindowDuration
@@ -82,16 +89,33 @@ import java.util.UUID
 private val WINDOW_OPTIONS = listOf(15, 30, 60, 120, 300, 600)
 private val ACCENT_OPTIONS = listOf(0xFFF5A623L, 0xFF60A5FAL, 0xFF34D399L, 0xFFF87171L, 0xFFA78BFAL)
 
+private enum class RulesSection(val label: String) {
+    CAMERA_ORDER("Camera Order"),
+    APP_RULES("App Rules")
+}
+
 @Composable
 fun RulesScreen(
     rules: List<AppRuleEntity>,
+    cameraPriorities: List<CameraPriorityEntity>,
     onToggleRule: (AppRuleEntity) -> Unit,
     onSaveRule: (AppRuleEntity) -> Unit,
     onDeleteRule: (ruleId: String, appName: String) -> Unit,
+    onAddCameraTitle: (String) -> Unit,
+    onToggleCameraTitle: (CameraPriorityEntity) -> Unit,
+    onMoveCameraTitle: (id: String, moveUp: Boolean) -> Unit,
+    onDeleteCameraTitle: (CameraPriorityEntity) -> Unit,
+    onResetCameraTitles: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var activeSection by remember { mutableStateOf(RulesSection.CAMERA_ORDER) }
     var editingRule by remember { mutableStateOf<AppRuleEntity?>(null) }
-    var isCreatingNew by remember { mutableStateOf(false) }
+    var isCreatingNewRule by remember { mutableStateOf(false) }
+    var showAddCameraDialog by remember { mutableStateOf(false) }
+
+    val sortedPriorities = remember(cameraPriorities) {
+        cameraPriorities.sortedBy { it.sortOrder }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -122,19 +146,23 @@ fun RulesScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Button(
                     onClick = {
-                        isCreatingNew = true
-                        editingRule = AppRuleEntity(
-                            id = "rule_${UUID.randomUUID().toString().take(8)}",
-                            appName = "",
-                            packageName = "",
-                            iconKey = AppIconKey.GOOGLE_HOME,
-                            accentHex = 0xFFF5A623L,
-                            enabled = true,
-                            windowSeconds = 60,
-                            minEventsToBundle = 2,
-                            thumbnailPriority = ThumbnailPriority.FACE_AND_BODY,
-                            autoNotify = true
-                        )
+                        if (activeSection == RulesSection.CAMERA_ORDER) {
+                            showAddCameraDialog = true
+                        } else {
+                            isCreatingNewRule = true
+                            editingRule = AppRuleEntity(
+                                id = "rule_${UUID.randomUUID().toString().take(8)}",
+                                appName = "",
+                                packageName = "",
+                                iconKey = AppIconKey.GOOGLE_HOME,
+                                accentHex = 0xFFF5A623L,
+                                enabled = true,
+                                windowSeconds = 60,
+                                minEventsToBundle = 2,
+                                thumbnailPriority = ThumbnailPriority.PRIORITY_ORDER,
+                                autoNotify = true
+                            )
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = SignalAmber,
@@ -144,7 +172,7 @@ fun RulesScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier
                         .height(48.dp)
-                        .testTag("add_rule_button")
+                        .testTag(if (activeSection == RulesSection.CAMERA_ORDER) "add_camera_button" else "add_rule_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
@@ -152,20 +180,119 @@ fun RulesScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "Add", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = if (activeSection == RulesSection.CAMERA_ORDER) "Camera" else "Rule",
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
         }
 
-        items(items = rules, key = { it.id }) { rule ->
-            RuleCard(
-                rule = rule,
-                onToggle = { onToggleRule(rule) },
-                onEdit = {
-                    isCreatingNew = false
-                    editingRule = rule
+        // Clean segmented pill switcher between Camera Order and App Rules
+        item(key = "section_switcher") {
+            Surface(
+                color = SlateSurface,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, SteelBorder, RoundedCornerShape(14.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    RulesSection.entries.forEach { section ->
+                        val selected = section == activeSection
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) AmberContainer else Color.Transparent)
+                                .clickable { activeSection = section }
+                                .testTag("rules_section_${section.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = section.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) SignalAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
-            )
+            }
+        }
+
+        if (activeSection == RulesSection.CAMERA_ORDER) {
+            item(key = "priority_hint") {
+                Surface(
+                    color = SlateSurface,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, SteelBorder, RoundedCornerShape(14.dp))
+                ) {
+                    Text(
+                        text = "The first matching notification title in this list becomes the bundle thumbnail. If #1 isn't in the burst, #2 is chosen, and so on. Changes update active bundles immediately.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            itemsIndexed(
+                items = sortedPriorities,
+                key = { _, item -> item.id }
+            ) { index, item ->
+                CameraPriorityRow(
+                    rank = index + 1,
+                    item = item,
+                    canMoveUp = index > 0,
+                    canMoveDown = index < sortedPriorities.lastIndex,
+                    onMoveUp = { onMoveCameraTitle(item.id, true) },
+                    onMoveDown = { onMoveCameraTitle(item.id, false) },
+                    onToggle = { onToggleCameraTitle(item) },
+                    onDelete = { onDeleteCameraTitle(item) }
+                )
+            }
+
+            item(key = "reset_priorities") {
+                OutlinedButton(
+                    onClick = onResetCameraTitles,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("reset_camera_order_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Restore,
+                        contentDescription = null,
+                        tint = SignalAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Restore Default 7-Camera Order",
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        } else {
+            items(items = rules, key = { it.id }) { rule ->
+                RuleCard(
+                    rule = rule,
+                    onToggle = { onToggleRule(rule) },
+                    onEdit = {
+                        isCreatingNewRule = false
+                        editingRule = rule
+                    }
+                )
+            }
         }
 
         item(key = "rules_bottom_spacer") {
@@ -173,16 +300,26 @@ fun RulesScreen(
         }
     }
 
+    if (showAddCameraDialog) {
+        AddCameraTitleDialog(
+            onDismiss = { showAddCameraDialog = false },
+            onAdd = { title ->
+                onAddCameraTitle(title)
+                showAddCameraDialog = false
+            }
+        )
+    }
+
     editingRule?.let { draft ->
         RuleEditorSheet(
             initialRule = draft,
-            isNew = isCreatingNew,
+            isNew = isCreatingNewRule,
             onDismiss = { editingRule = null },
             onSave = { updated ->
                 onSaveRule(updated)
                 editingRule = null
             },
-            onDelete = if (!isCreatingNew && draft.id != "rule_eufy") {
+            onDelete = if (!isCreatingNewRule && draft.id != "rule_eufy") {
                 {
                     onDeleteRule(draft.id, draft.appName)
                     editingRule = null
@@ -190,6 +327,194 @@ fun RulesScreen(
             } else null
         )
     }
+}
+
+@Composable
+private fun CameraPriorityRow(
+    rank: Int,
+    item: CameraPriorityEntity,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        color = SlateSurface,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                1.dp,
+                if (item.enabled && rank == 1) ClearEmerald.copy(alpha = 0.5f) else SteelBorder,
+                RoundedCornerShape(16.dp)
+            )
+            .testTag("camera_priority_${item.id}")
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            when {
+                                !item.enabled -> ElevatedContainer
+                                rank == 1 -> ClearEmerald.copy(alpha = 0.2f)
+                                else -> AmberContainer
+                            }
+                        )
+                ) {
+                    Text(
+                        text = "$rank",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = when {
+                            !item.enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                            rank == 1 -> ClearEmerald
+                            else -> SignalAmber
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (item.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (item.enabled) {
+                            if (rank == 1) "First choice thumbnail" else "Fallback #$rank"
+                        } else {
+                            "Paused — skipped during matching"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = item.enabled,
+                    onCheckedChange = { onToggle() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = ObsidianCanvas,
+                        checkedTrackColor = SignalAmber,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        uncheckedTrackColor = ElevatedContainer
+                    ),
+                    modifier = Modifier.testTag("camera_toggle_${item.id}")
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                IconButton(
+                    onClick = onMoveUp,
+                    enabled = canMoveUp,
+                    modifier = Modifier.testTag("camera_up_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowUpward,
+                        contentDescription = "Move ${item.title} up",
+                        tint = if (canMoveUp) SignalAmber else SteelBorder,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onMoveDown,
+                    enabled = canMoveDown,
+                    modifier = Modifier.testTag("camera_down_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowDownward,
+                        contentDescription = "Move ${item.title} down",
+                        tint = if (canMoveDown) SignalAmber else SteelBorder,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("camera_delete_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Delete ${item.title}",
+                        tint = AlertCoral.copy(alpha = 0.85f),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddCameraTitleDialog(
+    onDismiss: () -> Unit,
+    onAdd: (String) -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SlateSurface,
+        title = {
+            Text(
+                text = "Add Camera Title",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = "Enter the camera title exactly as it appears on the notification (case-insensitive).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("e.g. Garage, Side Gate, Porch") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = SignalAmber,
+                        focusedLabelColor = SignalAmber,
+                        unfocusedBorderColor = SteelBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("new_camera_title_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (title.isNotBlank()) onAdd(title) },
+                enabled = title.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SignalAmber,
+                    contentColor = ObsidianCanvas
+                ),
+                modifier = Modifier.testTag("confirm_add_camera_button")
+            ) {
+                Text("Add")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.rules_cancel))
+            }
+        }
+    )
 }
 
 @Composable
@@ -293,7 +618,7 @@ private fun RuleCard(
 private fun RuleMetaChip(
     text: String,
     accent: Color,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null
+    icon: ImageVector? = null
 ) {
     Surface(
         color = accent.copy(alpha = 0.14f),
@@ -500,7 +825,7 @@ private fun RuleEditorSheet(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "THUMBNAIL SELECTION PRIORITY",
+                text = "THUMBNAIL SELECTION MODE",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

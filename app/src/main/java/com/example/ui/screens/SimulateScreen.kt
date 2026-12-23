@@ -24,19 +24,29 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AppRuleEntity
 import com.example.data.BurstScenario
+import com.example.data.CameraPriorityEntity
 import com.example.data.SampleScenarios
 import com.example.ui.components.AppIconBadge
 import com.example.ui.components.CameraThumbnail
@@ -64,22 +75,28 @@ import com.example.ui.theme.SteelBorder
 @Composable
 fun SimulateScreen(
     rules: List<AppRuleEntity>,
+    cameraPriorities: List<CameraPriorityEntity>,
     selectedRuleId: String,
     isSimulationRunning: Boolean,
     onSelectRule: (String) -> Unit,
     onRunScenario: (BurstScenario) -> Unit,
-    onCustomPhotosPicked: (List<Uri>) -> Unit,
+    onCustomBurstSubmitted: (List<Pair<Uri, String>>) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
     ) { uris ->
-        if (uris.isNotEmpty()) {
-            onCustomPhotosPicked(uris)
+        if (uris.size >= 2) {
+            pendingUris = uris.take(4)
+        } else if (uris.isNotEmpty()) {
+            onCustomBurstSubmitted(uris.map { it to (cameraPriorities.firstOrNull()?.title ?: "Extra Camera") })
         }
     }
 
     val selectedRule = rules.firstOrNull { it.id == selectedRuleId } ?: rules.firstOrNull()
+    val enabledCameraTitles = cameraPriorities.filter { it.enabled }.sortedBy { it.sortOrder }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -101,6 +118,42 @@ fun SimulateScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        if (enabledCameraTitles.isNotEmpty()) {
+            item(key = "priority_preview") {
+                Surface(
+                    color = SlateSurface,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, ClearEmerald.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.FormatListNumbered,
+                                contentDescription = null,
+                                tint = ClearEmerald,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "ACTIVE THUMBNAIL ORDER",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ClearEmerald,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = enabledCameraTitles.joinToString(" → ") { it.title },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
             }
         }
 
@@ -156,19 +209,11 @@ fun SimulateScreen(
                             )
                         }
                     }
-                    if (selectedRule != null) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Priority: ${selectedRule.thumbnailPriority.label} · Auto-notify: ${if (selectedRule.autoNotify) "On" else "Off"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ClearEmerald
-                        )
-                    }
                 }
             }
         }
 
-        // Custom zero-permission Photo Picker burst
+        // Custom photo burst with camera title assignment
         item(key = "custom_photo_burst") {
             Surface(
                 color = SlateSurface,
@@ -201,7 +246,7 @@ fun SimulateScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Zero storage permissions · Uses Android Photo Picker",
+                                text = "Assign notification titles to test your priority list",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ClearEmerald
                             )
@@ -232,7 +277,7 @@ fun SimulateScreen(
                             .testTag("pick_custom_photos_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
+                            imageVector = Icons.Rounded.AddPhotoAlternate,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -248,17 +293,14 @@ fun SimulateScreen(
 
         item(key = "presets_heading") {
             Text(
-                text = "MULTI-CAMERA SCENARIOS",
+                text = "PRIORITY TEST SCENARIOS",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp)
             )
         }
 
-        items(
-            items = SampleScenarios.presets,
-            key = { it.id }
-        ) { scenario ->
+        items(items = SampleScenarios.presets, key = { it.id }) { scenario ->
             ScenarioCard(
                 scenario = scenario,
                 enabled = !isSimulationRunning,
@@ -269,6 +311,18 @@ fun SimulateScreen(
         item(key = "sim_bottom_spacer") {
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (pendingUris.isNotEmpty()) {
+        AssignCameraTitlesSheet(
+            uris = pendingUris,
+            cameraTitles = cameraPriorities.sortedBy { it.sortOrder }.map { it.title },
+            onDismiss = { pendingUris = emptyList() },
+            onSubmit = { assignments ->
+                pendingUris = emptyList()
+                onCustomBurstSubmitted(assignments)
+            }
+        )
     }
 }
 
@@ -340,7 +394,6 @@ private fun ScenarioCard(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Mini strip preview of frames included in the burst
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -361,7 +414,7 @@ private fun ScenarioCard(
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = frame.cameraZone.substringBefore(" "),
+                                text = frame.cameraZone,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
@@ -395,6 +448,132 @@ private fun ScenarioCard(
                         text = stringResource(R.string.simulate_run_scenario),
                         style = MaterialTheme.typography.labelLarge
                     )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AssignCameraTitlesSheet(
+    uris: List<Uri>,
+    cameraTitles: List<String>,
+    onDismiss: () -> Unit,
+    onSubmit: (List<Pair<Uri, String>>) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val available = cameraTitles.ifEmpty { listOf("Walkway", "Doorbell", "Patio", "Extra Camera") }
+    val selectedTitles = remember(uris) {
+        mutableStateListOf<String>().apply {
+            uris.indices.forEach { idx ->
+                add(available[idx % available.size])
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = SlateSurface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                text = "Assign Notification Titles",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Tag each snapshot with the camera title that appears on its notification.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+
+            uris.forEachIndexed { idx, uri ->
+                Column(modifier = Modifier.padding(bottom = 14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CameraThumbnail(
+                            imageRef = uri.toString(),
+                            contentDescription = "Picked photo ${idx + 1}",
+                            modifier = Modifier
+                                .width(72.dp)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, SteelBorder, RoundedCornerShape(8.dp))
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Notification #${idx + 1}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Title: ${selectedTitles[idx]}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalAmber
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        available.forEach { title ->
+                            val isSelected = selectedTitles[idx] == title
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedTitles[idx] = title },
+                                label = { Text(title) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AmberContainer,
+                                    selectedLabelColor = SignalAmber
+                                ),
+                                modifier = Modifier.height(48.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text(stringResource(R.string.rules_cancel))
+                }
+                Button(
+                    onClick = {
+                        onSubmit(uris.mapIndexed { idx, uri -> uri to selectedTitles[idx] })
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SignalAmber,
+                        contentColor = ObsidianCanvas
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("submit_custom_burst_button")
+                ) {
+                    Text(stringResource(R.string.simulate_run_scenario))
                 }
             }
         }

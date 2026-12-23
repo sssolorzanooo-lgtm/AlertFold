@@ -23,11 +23,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,6 +48,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.CameraPriorityEntity
 import com.example.data.UserPreferences
 import com.example.ui.components.formatWindowDuration
 import com.example.ui.theme.AlertCoral
@@ -66,12 +66,13 @@ private val DEFAULT_WINDOW_PRESETS = listOf(15, 30, 60, 120, 300)
 fun SettingsScreen(
     hasNotificationPermission: Boolean,
     preferences: UserPreferences,
+    cameraPriorities: List<CameraPriorityEntity>,
     dismissedCount: Int,
     onPermissionResult: () -> Unit,
     onToggleAutoNotify: (Boolean) -> Unit,
     onSelectDefaultWindow: (Int) -> Unit,
     onSendShadePreview: () -> Unit,
-    onRestoreSamples: () -> Unit,
+    onEditCameraOrder: () -> Unit,
     onClearDismissed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -80,6 +81,8 @@ fun SettingsScreen(
     ) {
         onPermissionResult()
     }
+
+    val enabledOrder = cameraPriorities.filter { it.enabled }.sortedBy { it.sortOrder }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -116,37 +119,34 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (hasNotificationPermission) EmeraldContainer else AmberContainer)
-                            ) {
-                                Icon(
-                                    imageVector = if (hasNotificationPermission) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
-                                    contentDescription = null,
-                                    tint = if (hasNotificationPermission) ClearEmerald else SignalAmber,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = stringResource(R.string.settings_notif_title),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (hasNotificationPermission) "Ready to post grouped previews" else "Permission needed for shade alerts",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (hasNotificationPermission) ClearEmerald else SignalAmber
-                                )
-                            }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (hasNotificationPermission) EmeraldContainer else AmberContainer)
+                        ) {
+                            Icon(
+                                imageVector = if (hasNotificationPermission) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                tint = if (hasNotificationPermission) ClearEmerald else SignalAmber,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = stringResource(R.string.settings_notif_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (hasNotificationPermission) "Ready to post grouped previews" else "Permission needed for shade alerts",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hasNotificationPermission) ClearEmerald else SignalAmber
+                            )
                         }
                     }
 
@@ -182,49 +182,110 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            Button(
-                                onClick = {
-                                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = SignalAmber,
-                                    contentColor = ObsidianCanvas
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("grant_notification_permission_button")
-                            ) {
-                                Text(stringResource(R.string.settings_grant_permission))
-                            }
-                        } else {
-                            Button(
-                                onClick = onSendShadePreview,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = AmberContainer,
-                                    contentColor = SignalAmber
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("send_shade_preview_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.NotificationsActive,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.settings_send_test))
-                            }
+                    if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        Button(
+                            onClick = {
+                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SignalAmber,
+                                contentColor = ObsidianCanvas
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("grant_notification_permission_button")
+                        ) {
+                            Text(stringResource(R.string.settings_grant_permission))
                         }
+                    } else {
+                        Button(
+                            onClick = onSendShadePreview,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AmberContainer,
+                                contentColor = SignalAmber
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("send_shade_preview_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.settings_send_test))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Camera Title Priority summary card
+        item(key = "priority_info_card") {
+            Surface(
+                color = SlateSurface,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, SignalAmber.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AmberContainer)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FormatListNumbered,
+                                contentDescription = null,
+                                tint = SignalAmber,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_priority_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.settings_priority_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (enabledOrder.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = enabledOrder.joinToString(" → ") { it.title },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ClearEmerald
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = onEditCameraOrder,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_edit_order_button")
+                    ) {
+                        Text(
+                            text = "Edit Camera Title Order",
+                            color = SignalAmber
+                        )
                     }
                 }
             }
@@ -269,51 +330,6 @@ fun SettingsScreen(
                                 modifier = Modifier.height(48.dp)
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        // Gemini Vision info card
-        item(key = "ai_info_card") {
-            Surface(
-                color = SlateSurface,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, SignalAmber.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
-            ) {
-                Row(
-                    verticalAlignment = Alignment.Top,
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(AmberContainer)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = SignalAmber,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.settings_ai_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(R.string.settings_ai_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
@@ -383,26 +399,6 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    OutlinedButton(
-                        onClick = onRestoreSamples,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("restore_samples_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Restore,
-                            contentDescription = null,
-                            tint = SignalAmber,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.settings_reset_samples),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
                     OutlinedButton(
                         onClick = onClearDismissed,
                         enabled = dismissedCount > 0,

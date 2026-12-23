@@ -20,7 +20,7 @@ class AlertFoldConverters {
 
     @TypeConverter
     fun toPriority(value: String): ThumbnailPriority =
-        runCatching { ThumbnailPriority.valueOf(value) }.getOrDefault(ThumbnailPriority.FACE_AND_BODY)
+        runCatching { ThumbnailPriority.valueOf(value) }.getOrDefault(ThumbnailPriority.PRIORITY_ORDER)
 
     @TypeConverter
     fun fromStatus(value: BundleStatus): String = value.name
@@ -35,6 +35,30 @@ class AlertFoldConverters {
     @TypeConverter
     fun toIconKey(value: String): AppIconKey =
         runCatching { AppIconKey.valueOf(value) }.getOrDefault(AppIconKey.EUFY)
+}
+
+@Dao
+interface CameraPriorityDao {
+    @Query("SELECT * FROM camera_priorities ORDER BY sortOrder ASC")
+    fun observePriorities(): Flow<List<CameraPriorityEntity>>
+
+    @Query("SELECT * FROM camera_priorities ORDER BY sortOrder ASC")
+    suspend fun getPrioritiesSnapshot(): List<CameraPriorityEntity>
+
+    @Query("SELECT COUNT(*) FROM camera_priorities")
+    suspend fun countPriorities(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPriority(item: CameraPriorityEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPriorities(items: List<CameraPriorityEntity>)
+
+    @Query("DELETE FROM camera_priorities WHERE id = :id")
+    suspend fun deletePriority(id: String)
+
+    @Query("DELETE FROM camera_priorities")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -65,6 +89,10 @@ interface AlertBundleDao {
     fun observeActiveBundles(): Flow<List<BundleWithEvents>>
 
     @Transaction
+    @Query("SELECT * FROM alert_bundles WHERE status != 'DISMISSED' ORDER BY updatedAtMillis DESC")
+    suspend fun getActiveBundlesSnapshot(): List<BundleWithEvents>
+
+    @Transaction
     @Query("SELECT * FROM alert_bundles WHERE status = 'DISMISSED' ORDER BY updatedAtMillis DESC")
     fun observeDismissedBundles(): Flow<List<BundleWithEvents>>
 
@@ -92,9 +120,6 @@ interface AlertBundleDao {
 
     @Query("DELETE FROM alert_bundles WHERE status = 'DISMISSED'")
     suspend fun deleteDismissedBundles()
-
-    @Query("DELETE FROM alert_bundles WHERE id = :bundleId")
-    suspend fun deleteBundle(bundleId: String)
 }
 
 @Dao
@@ -107,18 +132,21 @@ interface CameraEventDao {
 
     @Update
     suspend fun updateEvents(events: List<CameraEventEntity>)
-
-    @Query("SELECT * FROM camera_events WHERE bundleId = :bundleId ORDER BY capturedAtMillis ASC")
-    suspend fun getEventsForBundle(bundleId: String): List<CameraEventEntity>
 }
 
 @Database(
-    entities = [AppRuleEntity::class, AlertBundleEntity::class, CameraEventEntity::class],
-    version = 1,
+    entities = [
+        CameraPriorityEntity::class,
+        AppRuleEntity::class,
+        AlertBundleEntity::class,
+        CameraEventEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(AlertFoldConverters::class)
 abstract class AlertFoldDatabase : RoomDatabase() {
+    abstract fun cameraPriorityDao(): CameraPriorityDao
     abstract fun appRuleDao(): AppRuleDao
     abstract fun alertBundleDao(): AlertBundleDao
     abstract fun cameraEventDao(): CameraEventDao
@@ -133,7 +161,10 @@ abstract class AlertFoldDatabase : RoomDatabase() {
                     context.applicationContext,
                     AlertFoldDatabase::class.java,
                     "alertfold.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

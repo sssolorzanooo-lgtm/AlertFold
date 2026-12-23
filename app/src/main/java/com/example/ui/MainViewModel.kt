@@ -4,8 +4,6 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.ai.AiAnalysisOutcome
-import com.example.ai.AiFrameSelectorRepository
 import com.example.data.AlertBundlerRepository
 import com.example.data.AlertFoldDatabase
 import com.example.data.AppRuleEntity
@@ -13,7 +11,7 @@ import com.example.data.BundleStatus
 import com.example.data.BundleWithEvents
 import com.example.data.BurstScenario
 import com.example.data.CameraEventEntity
-import com.example.data.ThumbnailPriority
+import com.example.data.CameraPriorityEntity
 import com.example.data.UserPreferences
 import com.example.data.UserPreferencesRepository
 import com.example.notifications.LocalNotificationPublisher
@@ -54,6 +52,7 @@ data class MainUiState(
     val bundles: List<BundleWithEvents> = emptyList(),
     val dismissedCount: Int = 0,
     val rules: List<AppRuleEntity> = emptyList(),
+    val cameraPriorities: List<CameraPriorityEntity> = emptyList(),
     val preferences: UserPreferences = UserPreferences(),
     val hasNotificationPermission: Boolean = false,
     val nowMillis: Long = System.currentTimeMillis(),
@@ -70,7 +69,6 @@ data class MainUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val database = AlertFoldDatabase.getInstance(application)
     private val repository = AlertBundlerRepository(database)
-    private val aiSelector = AiFrameSelectorRepository(application)
     private val prefsRepository = UserPreferencesRepository(application)
     private val notificationPublisher = LocalNotificationPublisher(application)
 
@@ -85,7 +83,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _toasts = MutableSharedFlow<UiToast>(extraBufferCapacity = 8)
     val toasts: SharedFlow<UiToast> = _toasts.asSharedFlow()
 
-    private val pendingFinalizers = mutableMapOf<String, Job>()
     private var simJob: Job? = null
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -94,41 +91,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.activeBundles,
             repository.dismissedBundles,
             repository.rules,
-            prefsRepository.preferences
-        ) { tab, active, dismissed, rules, prefs ->
-            Tuple5(tab, active, dismissed.size, rules, prefs)
+            repository.cameraPriorities
+        ) { tab, active, dismissed, rules, priorities ->
+            Tuple5(tab, active, dismissed.size, rules, priorities)
         },
         combine(
+            prefsRepository.preferences,
             _hasNotifPerm,
             _nowMillis,
             _activeSimulation,
-            _selectedRuleIdForSim,
+            _selectedRuleIdForSim
+        ) { prefs, hasPerm, now, activeSim, simRuleId ->
+            TuplePrefs(prefs, hasPerm, now, activeSim, simRuleId)
+        },
+        combine(
             _inspectedBundleId,
             _inspectedEvent
-        ) { args ->
-            @Suppress("UNCHECKED_CAST")
-            Tuple6(
-                args[0] as Boolean,
-                args[1] as Long,
-                args[2] as ActiveSimulationState?,
-                args[3] as String,
-                args[4] as String?,
-                args[5] as CameraEventEntity?
-            )
+        ) { inspectedId, inspectedEv ->
+            inspectedId to inspectedEv
         }
-    ) { first, second ->
+    ) { first, second, inspected ->
         MainUiState(
             currentTab = first.tab,
             bundles = first.active,
             dismissedCount = first.dismissedCount,
             rules = first.rules,
-            preferences = first.prefs,
+            cameraPriorities = first.priorities,
+            preferences = second.prefs,
             hasNotificationPermission = second.hasNotifPerm,
             nowMillis = second.nowMillis,
             activeSimulation = second.activeSim,
             selectedRuleIdForSim = second.simRuleId,
-            inspectedBundleId = second.inspectedBundleId,
-            inspectedEvent = second.inspectedEvent
+            inspectedBundleId = inspected.first,
+            inspectedEvent = inspected.second
         )
     }.stateIn(
         scope = viewModelScope,
@@ -140,7 +135,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.ensureSeeded()
         }
-        // Lightweight 1-second clock ticker for live bundling countdown bars
         viewModelScope.launch {
             while (true) {
                 delay(1_000L)
@@ -181,7 +175,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissBundle(bundleId: String, title: String) {
-        pendingFinalizers.remove(bundleId)?.cancel()
         viewModelScope.launch {
             repository.dismissBundle(bundleId)
             _toasts.tryEmit(UiToast.DismissedBundle(bundleId, "Dismissed \"$title\""))
@@ -218,7 +211,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.setManualCover(bundleId, eventId)
             _inspectedBundleId.value = null
             _inspectedEvent.value = null
-            _toasts.tryEmit(UiToast.Info("Pinned selected frame as the bundle cover."))
+            _toasts.tryEmit(UiToast.Info("Pinned selected notification as cover."))
             val updated = repository.getBundleWithEvents(bundleId) ?: return@launch
             val rule = repository.getRule(updated.bundle.ruleId)
             if (rule?.autoNotify == true && uiState.value.preferences.autoNotifyEnabled) {
@@ -227,19 +220,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun reanalyzeBundle(bundleId: String) {
-        pendingFinalizers.remove(bundleId)?.cancel()
+    fun reapplyPriorityOrder(bundleId: String) {
         viewModelScope.launch {
-            analyzeAndPublish(bundleId, notifyAfter = true)
+            val updated = repository.applyPriorityToBundle(bundleId, forceClearManual = true)
+            if (updated != null) {
+                val winner = updated.bestEvent?.cameraZone ?: "latest"
+                _toasts.tryEmit(UiToast.Info("Applied camera title order — $winner selected."))
+                val rule = repository.getRule(updated.bundle.ruleId)
+                if (rule?.autoNotify == true && uiState.value.preferences.autoNotifyEnabled) {
+                    notificationPublisher.publishBundleNotification(updated)
+                }
+            }
         }
     }
 
-    fun summarizeNow(bundleId: String) {
-        pendingFinalizers.remove(bundleId)?.cancel()
+    // --- Camera Title Priority CRUD ---
+
+    fun addCameraTitle(title: String) {
         viewModelScope.launch {
-            analyzeAndPublish(bundleId, notifyAfter = true)
+            val added = repository.addCameraTitle(title)
+            if (added) {
+                _toasts.tryEmit(UiToast.Info("Added \"${title.trim()}\" to camera priority order."))
+            } else {
+                _toasts.tryEmit(UiToast.Info("Enter a unique camera title."))
+            }
         }
     }
+
+    fun toggleCameraTitleEnabled(item: CameraPriorityEntity) {
+        viewModelScope.launch {
+            repository.toggleCameraTitleEnabled(item)
+        }
+    }
+
+    fun moveCameraTitle(id: String, moveUp: Boolean) {
+        viewModelScope.launch {
+            repository.moveCameraTitle(id, moveUp)
+        }
+    }
+
+    fun deleteCameraTitle(item: CameraPriorityEntity) {
+        viewModelScope.launch {
+            repository.deleteCameraTitle(item.id)
+            _toasts.tryEmit(UiToast.Info("Removed \"${item.title}\" and re-ranked active bundles."))
+        }
+    }
+
+    fun resetDefaultCameraTitles() {
+        viewModelScope.launch {
+            repository.resetDefaultCameraTitles()
+            _toasts.tryEmit(UiToast.Info("Restored default 7-camera priority order."))
+        }
+    }
+
+    // --- Simulator ---
 
     fun runBurstScenario(scenario: BurstScenario) {
         if (simJob?.isActive == true) {
@@ -259,7 +293,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var activeBundleId = ""
             scenario.frames.forEachIndexed { index, frame ->
                 if (index > 0) {
-                    delay(1_150L)
+                    delay(950L)
                 }
                 val item = repository.addEventToBundleWindow(
                     rule = selectedRule,
@@ -279,19 +313,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _activeSimulation.value = null
             if (activeBundleId.isNotBlank()) {
-                _toasts.tryEmit(
-                    UiToast.Info("Grouped ${scenario.frames.size} alerts into one bundle — scoring frames…")
-                )
-                // Brief pause so user sees the live collecting window state, then run real AI scoring
-                delay(900L)
-                analyzeAndPublish(activeBundleId, notifyAfter = selectedRule.autoNotify)
+                val finalized = repository.applyPriorityToBundle(activeBundleId, forceClearManual = true)
+                if (finalized != null) {
+                    val winner = finalized.bestEvent?.cameraZone ?: "latest"
+                    _toasts.tryEmit(
+                        UiToast.Info("Folded ${finalized.events.size} alerts · Cover set to $winner.")
+                    )
+                    if (selectedRule.autoNotify && uiState.value.preferences.autoNotifyEnabled) {
+                        notificationPublisher.publishBundleNotification(finalized)
+                    }
+                }
             }
         }
     }
 
-    fun runCustomPhotoBurst(uris: List<Uri>) {
-        if (uris.size < 2) {
-            _toasts.tryEmit(UiToast.Info("Pick at least 2 photos so AlertFold can compare them."))
+    fun runCustomPhotoBurst(items: List<Pair<Uri, String>>) {
+        if (items.size < 2) {
+            _toasts.tryEmit(UiToast.Info("Pick at least 2 photos so AlertFold can pick by camera title."))
             return
         }
         viewModelScope.launch {
@@ -299,56 +337,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?: repository.getRule("rule_eufy")
                 ?: return@launch
             _currentTab.value = AppTab.BUNDLES
-            val frames = uris.take(4).mapIndexed { idx, uri ->
+            val frames = items.take(4).mapIndexed { idx, (uri, cameraTitle) ->
                 Triple(
-                    "Custom Cam ${idx + 1}",
-                    "Uploaded snapshot #${idx + 1}",
+                    cameraTitle.ifBlank { "Extra Camera" },
+                    "Notification snapshot #${idx + 1}",
                     uri.toString()
                 )
             }
             val bundle = repository.createBundleFromImages(
                 rule = rule,
-                title = "Custom Photo Burst",
+                title = "Custom Camera Burst",
                 frames = frames
             )
-            analyzeAndPublish(bundle.bundle.id, notifyAfter = rule.autoNotify)
-        }
-    }
-
-    private suspend fun analyzeAndPublish(bundleId: String, notifyAfter: Boolean) {
-        val current = repository.getBundleWithEvents(bundleId) ?: return
-        val rule = repository.getRule(current.bundle.ruleId)
-        val priority = rule?.thumbnailPriority ?: ThumbnailPriority.FACE_AND_BODY
-
-        repository.markAnalyzing(bundleId)
-        when (
-            val outcome = aiSelector.analyzeBurst(
-                appName = current.bundle.appName,
-                events = current.sortedEvents,
-                priority = priority
+            val winner = bundle.bestEvent?.cameraZone ?: "latest"
+            _toasts.tryEmit(
+                UiToast.Info("Folded ${frames.size} notifications · Cover set to $winner.")
             )
-        ) {
-            is AiAnalysisOutcome.Success -> {
-                val res = outcome.result
-                repository.saveAnalysisResult(
-                    bundleId = bundleId,
-                    bestEventId = res.bestEventId,
-                    movementSummary = res.movementSummary,
-                    selectionRationale = res.selectionRationale,
-                    modelUsed = res.modelUsed,
-                    updatedEvents = res.updatedEvents
-                )
-                val updated = repository.getBundleWithEvents(bundleId)
-                if (notifyAfter && updated != null && uiState.value.preferences.autoNotifyEnabled) {
-                    val posted = notificationPublisher.publishBundleNotification(updated)
-                    if (posted) {
-                        _toasts.tryEmit(UiToast.Info("Updated summary notification posted to your shade."))
-                    }
-                }
-            }
-            is AiAnalysisOutcome.Failure -> {
-                repository.saveAnalysisError(bundleId, outcome.message)
-                _toasts.tryEmit(UiToast.Info("AI analysis failed: ${outcome.message}"))
+            if (rule.autoNotify && uiState.value.preferences.autoNotifyEnabled) {
+                notificationPublisher.publishBundleNotification(bundle)
             }
         }
     }
@@ -414,28 +420,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun restoreSampleBundles() {
-        viewModelScope.launch {
-            repository.restoreSampleBundles()
-            _currentTab.value = AppTab.BUNDLES
-            _toasts.tryEmit(UiToast.Info("Sample camera bundles restored."))
-        }
-    }
-
     private data class Tuple5<A, B, C, D, E>(
         val tab: A,
         val active: B,
         val dismissedCount: C,
         val rules: D,
-        val prefs: E
+        val priorities: E
     )
 
-    private data class Tuple6<A, B, C, D, E, F>(
-        val hasNotifPerm: A,
-        val nowMillis: B,
-        val activeSim: C,
-        val simRuleId: D,
-        val inspectedBundleId: E,
-        val inspectedEvent: F
+    private data class TuplePrefs(
+        val prefs: UserPreferences,
+        val hasNotifPerm: Boolean,
+        val nowMillis: Long,
+        val activeSim: ActiveSimulationState?,
+        val simRuleId: String
     )
 }

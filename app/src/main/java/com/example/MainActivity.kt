@@ -47,11 +47,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ai.configureAppCheck
 import com.example.notifications.EXTRA_BUNDLE_ID
 import com.example.ui.AppTab
 import com.example.ui.MainViewModel
@@ -74,10 +72,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // STEP 1: Configure App Check with launch intent before any UI, ViewModels, or Firebase operations.
-        configureAppCheck(this, intent)
-
-        // STEP 2: Enable dark edge-to-edge system bars matching obsidian canvas.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -118,7 +112,6 @@ fun AlertFoldApp(viewModel: MainViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Return to Bundles tab on system back from secondary tabs
     BackHandler(enabled = state.currentTab != AppTab.BUNDLES) {
         viewModel.selectTab(AppTab.BUNDLES)
     }
@@ -239,36 +232,53 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                             activeRulesCount = state.activeRulesCount,
                             totalAlertsFolded = state.totalAlertsFolded,
                             notificationsSaved = state.notificationsSaved,
+                            hasNotificationPermission = state.hasNotificationPermission,
+                            cameraOrderPreview = state.cameraPriorities
+                                .filter { it.enabled }
+                                .sortedBy { it.sortOrder }
+                                .joinToString(" → ") { it.title },
                             nowMillis = state.nowMillis,
                             activeSimulation = state.activeSimulation,
+                            onPermissionResult = {
+                                viewModel.markNotificationPermissionRequested()
+                                viewModel.refreshNotificationPermission()
+                            },
                             onToggleExpand = viewModel::toggleBundleExpanded,
                             onDismissBundle = viewModel::dismissBundle,
                             onOpenApp = viewModel::openSourceApp,
-                            onReanalyze = viewModel::reanalyzeBundle,
-                            onSummarizeNow = viewModel::summarizeNow,
+                            onReapplyPriority = viewModel::reapplyPriorityOrder,
                             onInspectEvent = viewModel::inspectEvent,
+                            onGoToRules = { viewModel.selectTab(AppTab.RULES) },
                             onGoToSimulate = { viewModel.selectTab(AppTab.SIMULATE) },
                             modifier = contentModifier
                         )
                         AppTab.SIMULATE -> SimulateScreen(
                             rules = state.rules,
+                            cameraPriorities = state.cameraPriorities,
                             selectedRuleId = state.selectedRuleIdForSim,
                             isSimulationRunning = state.activeSimulation?.isRunning == true,
                             onSelectRule = viewModel::selectSimulationRule,
                             onRunScenario = viewModel::runBurstScenario,
-                            onCustomPhotosPicked = viewModel::runCustomPhotoBurst,
+                            onCustomBurstSubmitted = viewModel::runCustomPhotoBurst,
                             modifier = contentModifier
                         )
                         AppTab.RULES -> RulesScreen(
                             rules = state.rules,
+                            cameraPriorities = state.cameraPriorities,
                             onToggleRule = viewModel::toggleRuleEnabled,
                             onSaveRule = viewModel::saveRule,
                             onDeleteRule = viewModel::deleteRule,
+                            onAddCameraTitle = viewModel::addCameraTitle,
+                            onToggleCameraTitle = viewModel::toggleCameraTitleEnabled,
+                            onMoveCameraTitle = viewModel::moveCameraTitle,
+                            onDeleteCameraTitle = viewModel::deleteCameraTitle,
+                            onResetCameraTitles = viewModel::resetDefaultCameraTitles,
                             modifier = contentModifier
                         )
                         AppTab.SETTINGS -> SettingsScreen(
                             hasNotificationPermission = state.hasNotificationPermission,
                             preferences = state.preferences,
+                            cameraPriorities = state.cameraPriorities,
                             dismissedCount = state.dismissedCount,
                             onPermissionResult = {
                                 viewModel.markNotificationPermissionRequested()
@@ -277,7 +287,7 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                             onToggleAutoNotify = viewModel::setAutoNotifyEnabled,
                             onSelectDefaultWindow = viewModel::setDefaultWindowSeconds,
                             onSendShadePreview = viewModel::sendShadePreviewNotification,
-                            onRestoreSamples = viewModel::restoreSampleBundles,
+                            onEditCameraOrder = { viewModel.selectTab(AppTab.RULES) },
                             onClearDismissed = viewModel::clearDismissedHistory,
                             modifier = contentModifier
                         )
@@ -287,7 +297,6 @@ fun AlertFoldApp(viewModel: MainViewModel) {
         }
     }
 
-    // Frame Inspector modal bottom sheet for detailed face/body breakdown & manual cover pin
     val inspectedEvent = state.inspectedEvent
     val inspectedBundle = state.bundles.firstOrNull { it.bundle.id == state.inspectedBundleId }
     if (inspectedEvent != null && inspectedBundle != null) {

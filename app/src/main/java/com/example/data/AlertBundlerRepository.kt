@@ -7,28 +7,27 @@ import kotlin.math.abs
 class AlertBundlerRepository(
     private val database: AlertFoldDatabase
 ) {
+    private val priorityDao = database.cameraPriorityDao()
     private val ruleDao = database.appRuleDao()
     private val bundleDao = database.alertBundleDao()
     private val eventDao = database.cameraEventDao()
 
+    val cameraPriorities: Flow<List<CameraPriorityEntity>> = priorityDao.observePriorities()
     val rules: Flow<List<AppRuleEntity>> = ruleDao.observeRules()
     val activeBundles: Flow<List<BundleWithEvents>> = bundleDao.observeActiveBundles()
     val dismissedBundles: Flow<List<BundleWithEvents>> = bundleDao.observeDismissedBundles()
 
+    /**
+     * Seeds only configuration defaults (camera title order and starter app rules).
+     * Never inserts fictitious camera events so first launch opens completely clean.
+     */
     suspend fun ensureSeeded() {
+        if (priorityDao.countPriorities() == 0) {
+            priorityDao.upsertPriorities(CameraPriorityMatcher.defaultEntities())
+        }
         if (ruleDao.countRules() == 0) {
             ruleDao.upsertRules(defaultRules())
         }
-        if (bundleDao.countAllBundles() == 0) {
-            insertSampleBundles()
-        }
-    }
-
-    suspend fun restoreSampleBundles() {
-        if (ruleDao.countRules() == 0) {
-            ruleDao.upsertRules(defaultRules())
-        }
-        insertSampleBundles(forceNewIds = true)
     }
 
     private fun defaultRules(): List<AppRuleEntity> = listOf(
@@ -41,7 +40,7 @@ class AlertBundlerRepository(
             enabled = true,
             windowSeconds = 60,
             minEventsToBundle = 2,
-            thumbnailPriority = ThumbnailPriority.FACE_AND_BODY,
+            thumbnailPriority = ThumbnailPriority.PRIORITY_ORDER,
             autoNotify = true
         ),
         AppRuleEntity(
@@ -50,10 +49,10 @@ class AlertBundlerRepository(
             packageName = "com.ringapp",
             iconKey = AppIconKey.RING,
             accentHex = 0xFF60A5FA,
-            enabled = true,
+            enabled = false,
             windowSeconds = 120,
             minEventsToBundle = 2,
-            thumbnailPriority = ThumbnailPriority.FACE_AND_BODY,
+            thumbnailPriority = ThumbnailPriority.PRIORITY_ORDER,
             autoNotify = false
         ),
         AppRuleEntity(
@@ -65,145 +64,119 @@ class AlertBundlerRepository(
             enabled = false,
             windowSeconds = 90,
             minEventsToBundle = 3,
-            thumbnailPriority = ThumbnailPriority.SHARPEST,
+            thumbnailPriority = ThumbnailPriority.LATEST,
             autoNotify = false
         )
     )
 
-    private suspend fun insertSampleBundles(forceNewIds: Boolean = false) {
-        val now = System.currentTimeMillis()
-        val suffix = if (forceNewIds) "_${UUID.randomUUID().toString().take(5)}" else ""
+    // --- Camera Title Priority CRUD & Reordering ---
 
-        // Bundle 1: Classic Eufy Driveway -> Walkway -> Front Porch
-        val b1Id = "bundle_sample_porch$suffix"
-        val b1Start = now - 8 * 60 * 1000L
-        val e1a = CameraEventEntity(
-            id = "ev_s1_1$suffix",
-            bundleId = b1Id,
-            cameraZone = "Driveway Cam",
-            caption = "Motion detected past silver SUV",
-            imageRef = "drawable:img_cam_driveway_far",
-            capturedAtMillis = b1Start,
-            faceScore = 12,
-            bodyScore = 48,
-            sharpnessScore = 62,
-            overallScore = 31,
-            aiNote = "Person is walking away from camera at a distance; face not visible."
+    suspend fun addCameraTitle(title: String): Boolean {
+        val cleaned = title.trim()
+        if (cleaned.isEmpty()) return false
+        val current = priorityDao.getPrioritiesSnapshot()
+        if (current.any { it.title.equals(cleaned, ignoreCase = true) }) return false
+        val nextOrder = (current.maxOfOrNull { it.sortOrder } ?: -1) + 1
+        priorityDao.upsertPriority(
+            CameraPriorityEntity(
+                id = "cam_${UUID.randomUUID().toString().take(8)}",
+                title = cleaned,
+                sortOrder = nextOrder,
+                enabled = true
+            )
         )
-        val e1b = CameraEventEntity(
-            id = "ev_s1_2$suffix",
-            bundleId = b1Id,
-            cameraZone = "Side Walkway",
-            caption = "Person carrying brown cardboard parcel",
-            imageRef = "drawable:img_cam_walkway_side",
-            capturedAtMillis = b1Start + 18_000L,
-            faceScore = 24,
-            bodyScore = 68,
-            sharpnessScore = 58,
-            overallScore = 44,
-            aiNote = "Side profile with hood raised; torso clear but face obscured."
-        )
-        val e1c = CameraEventEntity(
-            id = "ev_s1_3$suffix",
-            bundleId = b1Id,
-            cameraZone = "Front Porch",
-            caption = "Adult facing doorbell holding package",
-            imageRef = "drawable:img_cam_porch_clear",
-            capturedAtMillis = b1Start + 39_000L,
-            faceScore = 96,
-            bodyScore = 94,
-            sharpnessScore = 95,
-            overallScore = 95,
-            aiNote = "Crisp frontal view with full face, torso, and legs clearly visible in daylight."
-        )
-        val bundle1 = AlertBundleEntity(
-            id = b1Id,
-            ruleId = "rule_eufy",
-            appName = "Eufy Security",
-            packageName = "com.oceanwing.battery.cam",
-            iconKey = AppIconKey.EUFY,
-            accentHex = 0xFFF5A623,
-            title = "Front Porch Delivery",
-            movementSummary = "Someone walked from the driveway along the walkway and paused squarely at the front door holding a parcel.",
-            selectionRationale = "Sample ranking · Front Porch frame shows the full face and body with minimal blur. Tap Re-rank AI to score live with Gemini.",
-            status = BundleStatus.READY,
-            windowSeconds = 60,
-            windowEndsAtMillis = b1Start + 60_000L,
-            startedAtMillis = b1Start,
-            updatedAtMillis = b1Start + 39_000L,
-            bestEventId = e1c.id,
-            isManualCover = false,
-            isExpanded = false,
-            aiAnalyzed = false,
-            notificationId = abs(b1Id.hashCode())
-        )
-
-        // Bundle 2: Evening Side Gate burst
-        val b2Id = "bundle_sample_night$suffix"
-        val b2Start = now - 3 * 60 * 60 * 1000L
-        val e2a = CameraEventEntity(
-            id = "ev_s2_1$suffix",
-            bundleId = b2Id,
-            cameraZone = "Side Gate IR",
-            caption = "Gate opened · person stepped inside",
-            imageRef = "drawable:img_cam_night_gate",
-            capturedAtMillis = b2Start,
-            faceScore = 78,
-            bodyScore = 82,
-            sharpnessScore = 72,
-            overallScore = 78,
-            aiNote = "Warm porch light reveals clear face and upper-to-lower silhouette despite night grain."
-        )
-        val e2b = CameraEventEntity(
-            id = "ev_s2_2$suffix",
-            bundleId = b2Id,
-            cameraZone = "Side Walkway",
-            caption = "Motion passing stone walkway",
-            imageRef = "drawable:img_cam_walkway_side",
-            capturedAtMillis = b2Start + 21_000L,
-            faceScore = 24,
-            bodyScore = 64,
-            sharpnessScore = 55,
-            overallScore = 41,
-            aiNote = "Face hidden under hood while walking past the camera."
-        )
-        val bundle2 = AlertBundleEntity(
-            id = b2Id,
-            ruleId = "rule_eufy",
-            appName = "Eufy Security",
-            packageName = "com.oceanwing.battery.cam",
-            iconKey = AppIconKey.EUFY,
-            accentHex = 0xFFF5A623,
-            title = "Side Gate Activity",
-            movementSummary = "Person entered through the wooden side gate carrying a backpack, then continued along the walkway.",
-            selectionRationale = "Sample ranking · Side Gate IR captures the clearest facial features and full standing silhouette.",
-            status = BundleStatus.READY,
-            windowSeconds = 60,
-            windowEndsAtMillis = b2Start + 60_000L,
-            startedAtMillis = b2Start,
-            updatedAtMillis = b2Start + 21_000L,
-            bestEventId = e2a.id,
-            isManualCover = false,
-            isExpanded = false,
-            aiAnalyzed = false,
-            notificationId = abs(b2Id.hashCode())
-        )
-
-        bundleDao.upsertBundle(bundle1)
-        eventDao.insertEvents(listOf(e1a, e1b, e1c))
-        bundleDao.upsertBundle(bundle2)
-        eventDao.insertEvents(listOf(e2a, e2b))
+        rerankAllActiveBundles()
+        return true
     }
+
+    suspend fun toggleCameraTitleEnabled(item: CameraPriorityEntity) {
+        priorityDao.upsertPriority(item.copy(enabled = !item.enabled))
+        rerankAllActiveBundles()
+    }
+
+    suspend fun moveCameraTitle(id: String, moveUp: Boolean) {
+        val current = priorityDao.getPrioritiesSnapshot().sortedBy { it.sortOrder }.toMutableList()
+        val index = current.indexOfFirst { it.id == id }
+        if (index == -1) return
+        val targetIndex = if (moveUp) index - 1 else index + 1
+        if (targetIndex !in current.indices) return
+        val swapped = current[index]
+        current[index] = current[targetIndex]
+        current[targetIndex] = swapped
+        val normalized = current.mapIndexed { idx, entry -> entry.copy(sortOrder = idx) }
+        priorityDao.upsertPriorities(normalized)
+        rerankAllActiveBundles()
+    }
+
+    suspend fun deleteCameraTitle(id: String) {
+        priorityDao.deletePriority(id)
+        val remaining = priorityDao.getPrioritiesSnapshot().sortedBy { it.sortOrder }
+        priorityDao.upsertPriorities(remaining.mapIndexed { idx, entry -> entry.copy(sortOrder = idx) })
+        rerankAllActiveBundles()
+    }
+
+    suspend fun resetDefaultCameraTitles() {
+        priorityDao.clearAll()
+        priorityDao.upsertPriorities(CameraPriorityMatcher.defaultEntities())
+        rerankAllActiveBundles()
+    }
+
+    suspend fun rerankAllActiveBundles(ignoreManualCover: Boolean = false) {
+        val priorities = priorityDao.getPrioritiesSnapshot()
+        val active = bundleDao.getActiveBundlesSnapshot()
+        active.forEach { item ->
+            if (!item.bundle.isManualCover || ignoreManualCover) {
+                applyPriorityToBundle(item.bundle.id, priorities, forceClearManual = ignoreManualCover)
+            }
+        }
+    }
+
+    suspend fun applyPriorityToBundle(
+        bundleId: String,
+        cachedPriorities: List<CameraPriorityEntity>? = null,
+        forceClearManual: Boolean = false
+    ): BundleWithEvents? {
+        val item = bundleDao.getBundleWithEvents(bundleId) ?: return null
+        if (item.events.isEmpty()) return item
+        val priorities = cachedPriorities ?: priorityDao.getPrioritiesSnapshot()
+        val rule = ruleDao.getRuleById(item.bundle.ruleId)
+        val mode = rule?.thumbnailPriority ?: ThumbnailPriority.PRIORITY_ORDER
+
+        val result = CameraPriorityMatcher.selectCover(item.sortedEvents, priorities, mode)
+        eventDao.updateEvents(result.updatedEvents)
+
+        val keepManual = item.bundle.isManualCover && !forceClearManual
+        bundleDao.upsertBundle(
+            item.bundle.copy(
+                status = BundleStatus.READY,
+                bestEventId = if (keepManual) item.bundle.bestEventId else result.bestEventId,
+                isManualCover = keepManual,
+                movementSummary = result.movementSummary,
+                selectionRationale = if (keepManual) {
+                    item.bundle.selectionRationale
+                } else {
+                    result.selectionRationale
+                },
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+        return bundleDao.getBundleWithEvents(bundleId)
+    }
+
+    // --- App Rules ---
 
     suspend fun getRule(ruleId: String): AppRuleEntity? = ruleDao.getRuleById(ruleId)
 
     suspend fun upsertRule(rule: AppRuleEntity) {
         ruleDao.upsertRule(rule)
+        rerankAllActiveBundles(ignoreManualCover = false)
     }
 
     suspend fun deleteRule(ruleId: String) {
         ruleDao.deleteRule(ruleId)
     }
+
+    // --- Bundles & Events ---
 
     suspend fun getBundleWithEvents(bundleId: String): BundleWithEvents? =
         bundleDao.getBundleWithEvents(bundleId)
@@ -233,14 +206,13 @@ class AlertBundlerRepository(
                 accentHex = rule.accentHex,
                 title = titleHint.ifBlank { "${rule.appName} Motion Burst" },
                 movementSummary = "Collecting alerts within ${rule.windowSeconds}s window…",
-                selectionRationale = "Waiting for burst window to close before ranking frames.",
+                selectionRationale = "Choosing highest-priority camera title as alerts arrive…",
                 status = BundleStatus.COLLECTING,
                 windowSeconds = rule.windowSeconds,
                 windowEndsAtMillis = nowMillis + rule.windowSeconds * 1000L,
                 startedAtMillis = nowMillis,
                 updatedAtMillis = nowMillis,
                 isExpanded = true,
-                aiAnalyzed = false,
                 notificationId = abs(newId.hashCode())
             ).also { bundleDao.upsertBundle(it) }
         }
@@ -255,20 +227,34 @@ class AlertBundlerRepository(
         )
         eventDao.insertEvent(event)
 
-        if (bundle.bestEventId == null) {
-            bundleDao.upsertBundle(bundle.copy(bestEventId = event.id))
-        }
+        val priorities = priorityDao.getPrioritiesSnapshot()
+        val updatedItem = bundleDao.getBundleWithEvents(bundle.id)!!
+        val sel = CameraPriorityMatcher.selectCover(
+            updatedItem.sortedEvents,
+            priorities,
+            rule.thumbnailPriority
+        )
+        eventDao.updateEvents(sel.updatedEvents)
+        bundleDao.upsertBundle(
+            updatedItem.bundle.copy(
+                bestEventId = sel.bestEventId,
+                movementSummary = sel.movementSummary,
+                selectionRationale = sel.selectionRationale,
+                updatedAtMillis = nowMillis
+            )
+        )
         return bundleDao.getBundleWithEvents(bundle.id)!!
     }
 
     suspend fun createBundleFromImages(
         rule: AppRuleEntity,
         title: String,
-        frames: List<Triple<String, String, String>>, // (zone, caption, imageRef)
+        frames: List<Triple<String, String, String>>,
         nowMillis: Long = System.currentTimeMillis()
     ): BundleWithEvents {
         val newId = "bundle_${UUID.randomUUID().toString().take(8)}"
-        val events = frames.mapIndexed { index, (zone, caption, imageRef) ->
+        val priorities = priorityDao.getPrioritiesSnapshot()
+        val rawEvents = frames.mapIndexed { index, (zone, caption, imageRef) ->
             CameraEventEntity(
                 id = "ev_${UUID.randomUUID().toString().take(8)}",
                 bundleId = newId,
@@ -278,6 +264,7 @@ class AlertBundlerRepository(
                 capturedAtMillis = nowMillis + index * 4_000L
             )
         }
+        val sel = CameraPriorityMatcher.selectCover(rawEvents, priorities, rule.thumbnailPriority)
         val bundle = AlertBundleEntity(
             id = newId,
             ruleId = rule.id,
@@ -286,69 +273,20 @@ class AlertBundlerRepository(
             iconKey = rule.iconKey,
             accentHex = rule.accentHex,
             title = title,
-            movementSummary = "Evaluating ${events.size} selected frames…",
-            selectionRationale = "Comparing face visibility and body framing with Gemini vision.",
-            status = BundleStatus.ANALYZING,
+            movementSummary = sel.movementSummary,
+            selectionRationale = sel.selectionRationale,
+            status = BundleStatus.READY,
             windowSeconds = rule.windowSeconds,
             windowEndsAtMillis = nowMillis,
             startedAtMillis = nowMillis,
-            updatedAtMillis = nowMillis + (events.size - 1).coerceAtLeast(0) * 4_000L,
-            bestEventId = events.lastOrNull()?.id,
+            updatedAtMillis = nowMillis + (rawEvents.size - 1).coerceAtLeast(0) * 4_000L,
+            bestEventId = sel.bestEventId,
             isExpanded = true,
-            aiAnalyzed = false,
             notificationId = abs(newId.hashCode())
         )
         bundleDao.upsertBundle(bundle)
-        eventDao.insertEvents(events)
+        eventDao.insertEvents(sel.updatedEvents)
         return bundleDao.getBundleWithEvents(newId)!!
-    }
-
-    suspend fun markAnalyzing(bundleId: String) {
-        val existing = bundleDao.getBundleWithEvents(bundleId)?.bundle ?: return
-        bundleDao.upsertBundle(
-            existing.copy(
-                status = BundleStatus.ANALYZING,
-                aiErrorMessage = null,
-                updatedAtMillis = System.currentTimeMillis()
-            )
-        )
-    }
-
-    suspend fun saveAnalysisResult(
-        bundleId: String,
-        bestEventId: String,
-        movementSummary: String,
-        selectionRationale: String,
-        modelUsed: String,
-        updatedEvents: List<CameraEventEntity>
-    ) {
-        val existing = bundleDao.getBundleWithEvents(bundleId)?.bundle ?: return
-        eventDao.updateEvents(updatedEvents)
-        bundleDao.upsertBundle(
-            existing.copy(
-                status = BundleStatus.READY,
-                bestEventId = bestEventId,
-                isManualCover = false,
-                movementSummary = movementSummary,
-                selectionRationale = selectionRationale,
-                aiAnalyzed = true,
-                aiModelUsed = modelUsed,
-                aiErrorMessage = null,
-                updatedAtMillis = System.currentTimeMillis()
-            )
-        )
-    }
-
-    suspend fun saveAnalysisError(bundleId: String, message: String) {
-        val existing = bundleDao.getBundleWithEvents(bundleId)?.bundle ?: return
-        bundleDao.upsertBundle(
-            existing.copy(
-                status = BundleStatus.READY,
-                aiErrorMessage = message,
-                selectionRationale = "AI scoring unavailable — showing latest frame until retried.",
-                updatedAtMillis = System.currentTimeMillis()
-            )
-        )
     }
 
     suspend fun setManualCover(bundleId: String, eventId: String) {

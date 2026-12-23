@@ -17,12 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -34,7 +33,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -55,12 +53,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.ai.AiFrameSelectorRepository
 import com.example.data.AppIconKey
 import com.example.data.CameraEventEntity
+import com.example.data.ImageUtils
 import com.example.ui.theme.ClearEmerald
 import com.example.ui.theme.ElevatedContainer
-import com.example.ui.theme.InfoSky
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SlateSurface
@@ -117,7 +114,7 @@ fun CameraThumbnail(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
-    val drawableId = AiFrameSelectorRepository.resolveDrawableId(imageRef)
+    val drawableId = ImageUtils.resolveDrawableId(imageRef)
     if (drawableId != null) {
         Image(
             painter = painterResource(id = drawableId),
@@ -147,9 +144,8 @@ fun CameraThumbnail(
 }
 
 @Composable
-fun ScoreChip(
+fun PriorityPill(
     label: String,
-    score: Int,
     accent: Color,
     modifier: Modifier = Modifier
 ) {
@@ -159,48 +155,11 @@ fun ScoreChip(
         modifier = modifier.border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
     ) {
         Text(
-            text = "$label $score",
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = accent,
+            fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-        )
-    }
-}
-
-@Composable
-fun ClarityMetricBar(
-    label: String,
-    score: Int,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "$score / 100",
-                style = MaterialTheme.typography.labelMedium,
-                color = color,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        LinearProgressIndicator(
-            progress = { (score / 100f).coerceIn(0f, 1f) },
-            color = color,
-            trackColor = ElevatedContainer,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(7.dp)
-                .clip(CircleShape)
         )
     }
 }
@@ -240,7 +199,7 @@ fun FrameInspectorSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = formatExactTime(event.capturedAtMillis) + " · " + event.caption,
+                        text = "${formatExactTime(event.capturedAtMillis)} · ${event.caption}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -284,16 +243,18 @@ fun FrameInspectorSheet(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Icon(
-                                imageVector = if (isManualCover) Icons.Rounded.PushPin else Icons.Rounded.AutoAwesome,
+                                imageVector = if (isManualCover) Icons.Rounded.PushPin else Icons.Rounded.FormatListNumbered,
                                 contentDescription = null,
                                 tint = ObsidianCanvas,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = stringResource(
-                                    if (isManualCover) R.string.badge_manual_cover else R.string.badge_best_frame
-                                ),
+                                text = if (isManualCover) {
+                                    stringResource(R.string.badge_manual_cover)
+                                } else {
+                                    event.matchLabel.ifBlank { "Priority Cover" }
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ObsidianCanvas,
                                 fontWeight = FontWeight.SemiBold
@@ -303,29 +264,38 @@ fun FrameInspectorSheet(
                 }
             }
 
-            if (event.aiNote.isNotBlank()) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Surface(
-                    color = ElevatedContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Surface(
+                color = ElevatedContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = event.aiNote,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(14.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Notification Title",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = event.cameraZone,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    PriorityPill(
+                        label = if (event.priorityRank > 0) "Rank #${event.priorityRank}" else "Unranked",
+                        accent = if (event.priorityRank > 0) ClearEmerald else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            ClarityMetricBar(label = "Face Visibility", score = event.faceScore, color = ClearEmerald)
-            Spacer(modifier = Modifier.height(10.dp))
-            ClarityMetricBar(label = "Body Framing", score = event.bodyScore, color = SignalAmber)
-            Spacer(modifier = Modifier.height(10.dp))
-            ClarityMetricBar(label = "Sharpness & Lighting", score = event.sharpnessScore, color = InfoSky)
 
             Spacer(modifier = Modifier.height(20.dp))
 

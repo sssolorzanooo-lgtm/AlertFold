@@ -15,8 +15,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.ai.AiFrameSelectorRepository
 import com.example.data.BundleWithEvents
+import com.example.data.ImageUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -71,7 +71,7 @@ class LocalNotificationPublisher(private val context: Context) {
 
         val bigPicture: Bitmap? = best?.let { ev ->
             withContext(Dispatchers.IO) {
-                AiFrameSelectorRepository.decodeScaledBitmap(context, ev.imageRef, 1024)
+                ImageUtils.decodeScaledBitmap(context, ev.imageRef, 1024)
             }
         }
 
