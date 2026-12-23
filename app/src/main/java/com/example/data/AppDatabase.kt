@@ -78,6 +78,9 @@ interface AppRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRules(rules: List<AppRuleEntity>)
 
+    @Query("SELECT * FROM app_rules ORDER BY enabled DESC, appName ASC")
+    suspend fun getRulesSnapshot(): List<AppRuleEntity>
+
     @Query("DELETE FROM app_rules WHERE id = :id")
     suspend fun deleteRule(id: String)
 }
@@ -131,7 +134,16 @@ interface CameraEventDao {
     suspend fun insertEvents(events: List<CameraEventEntity>)
 
     @Update
+    suspend fun updateEvent(event: CameraEventEntity)
+
+    @Update
     suspend fun updateEvents(events: List<CameraEventEntity>)
+
+    @Query("SELECT * FROM camera_events WHERE sourceKey = :sourceKey LIMIT 1")
+    suspend fun findBySourceKey(sourceKey: String): CameraEventEntity?
+
+    @Query("SELECT imageRef FROM camera_events")
+    suspend fun getAllImageRefs(): List<String>
 }
 
 @Database(
@@ -141,7 +153,7 @@ interface CameraEventDao {
         AlertBundleEntity::class,
         CameraEventEntity::class
     ],
-    version = 3,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(AlertFoldConverters::class)

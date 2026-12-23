@@ -61,15 +61,20 @@ import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.SteelBorder
 
 private val DEFAULT_WINDOW_PRESETS = listOf(15, 30, 60, 120, 300)
+private val SETTLE_DELAY_PRESETS = listOf(2, 3, 5, 8)
 
 @Composable
 fun SettingsScreen(
     hasNotificationPermission: Boolean,
+    hasNotificationAccess: Boolean,
     preferences: UserPreferences,
     cameraPriorities: List<CameraPriorityEntity>,
     dismissedCount: Int,
     onPermissionResult: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
     onToggleAutoNotify: (Boolean) -> Unit,
+    onToggleAutoDismissOriginals: (Boolean) -> Unit,
+    onSelectSettleDelay: (Int) -> Unit,
     onSelectDefaultWindow: (Int) -> Unit,
     onSendShadePreview: () -> Unit,
     onEditCameraOrder: () -> Unit,
@@ -104,6 +109,143 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // Notification Access & Auto-Dismiss card
+        item(key = "listener_access_card") {
+            Surface(
+                color = SlateSurface,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (hasNotificationAccess) ClearEmerald.copy(alpha = 0.4f) else SignalAmber.copy(alpha = 0.45f),
+                        RoundedCornerShape(20.dp)
+                    )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (hasNotificationAccess) EmeraldContainer else AmberContainer)
+                        ) {
+                            Icon(
+                                imageVector = if (hasNotificationAccess) Icons.Rounded.CheckCircle else Icons.Rounded.VerifiedUser,
+                                contentDescription = null,
+                                tint = if (hasNotificationAccess) ClearEmerald else SignalAmber,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Notification Access",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (hasNotificationAccess) {
+                                    "Enabled — watching apps active in Rules"
+                                } else {
+                                    "Required to read & dismiss Eufy alerts"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hasNotificationAccess) ClearEmerald else SignalAmber
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Auto-dismiss original alerts",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Clear each source alert after thumbnail settles",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.autoDismissOriginals,
+                            onCheckedChange = onToggleAutoDismissOriginals,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ObsidianCanvas,
+                                checkedTrackColor = SignalAmber
+                            ),
+                            modifier = Modifier.testTag("settings_autodismiss_switch")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        text = "Thumbnail settle wait (early exit on image)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Waits up to ${preferences.thumbnailSettleSeconds}s for a picture before copying & dismissing.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        SETTLE_DELAY_PRESETS.forEach { sec ->
+                            val selected = preferences.thumbnailSettleSeconds == sec
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectSettleDelay(sec) },
+                                label = { Text("${sec}s") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AmberContainer,
+                                    selectedLabelColor = SignalAmber
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("settle_delay_${sec}s")
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Button(
+                        onClick = onOpenNotificationAccess,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (hasNotificationAccess) AmberContainer else SignalAmber,
+                            contentColor = if (hasNotificationAccess) SignalAmber else ObsidianCanvas
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("open_notification_access_button")
+                    ) {
+                        Text(
+                            text = if (hasNotificationAccess) "Manage Notification Access" else "Enable Notification Access"
+                        )
+                    }
+                }
             }
         }
 

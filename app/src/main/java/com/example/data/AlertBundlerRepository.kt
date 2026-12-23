@@ -167,6 +167,14 @@ class AlertBundlerRepository(
 
     suspend fun getRule(ruleId: String): AppRuleEntity? = ruleDao.getRuleById(ruleId)
 
+    suspend fun getEnabledRuleForPackage(packageName: String): AppRuleEntity? {
+        val target = packageName.trim()
+        if (target.isEmpty()) return null
+        return ruleDao.getRulesSnapshot().firstOrNull {
+            it.enabled && it.packageName.trim().equals(target, ignoreCase = true)
+        }
+    }
+
     suspend fun upsertRule(rule: AppRuleEntity) {
         ruleDao.upsertRule(rule)
         rerankAllActiveBundles(ignoreManualCover = false)
@@ -245,6 +253,110 @@ class AlertBundlerRepository(
         )
         return bundleDao.getBundleWithEvents(bundle.id)!!
     }
+
+    /**
+     * Records a settled real notification captured by AlertFoldNotificationListener.
+     * If the same system notification key was already captured, updates its title/caption/thumbnail
+     * in place instead of creating a duplicate timeline row.
+     */
+    suspend fun recordLiveNotification(
+        rule: AppRuleEntity,
+        sourceKey: String,
+        title: String,
+        caption: String,
+        searchText: String,
+        imageRef: String,
+        postedAtMillis: Long
+    ): BundleWithEvents {
+        val existingEvent = if (sourceKey.isNotBlank()) eventDao.findBySourceKey(sourceKey) else null
+        if (existingEvent != null) {
+            val improvedImage = if (imageRef.isNotBlank()) imageRef else existingEvent.imageRef
+            if (imageRef.isNotBlank() && existingEvent.imageRef.isNotBlank() && existingEvent.imageRef != imageRef) {
+                ImageUtils.deletePrivateThumbnail(existingEvent.imageRef)
+            }
+            val mergedSearch = listOf(existingEvent.searchText, searchText)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString(" ")
+            eventDao.updateEvent(
+                existingEvent.copy(
+                    cameraZone = title.ifBlank { existingEvent.cameraZone },
+                    caption = caption.ifBlank { existingEvent.caption },
+                    imageRef = improvedImage,
+                    searchText = mergedSearch
+                )
+            )
+            val bundle = bundleDao.getBundleWithEvents(existingEvent.bundleId)
+            if (bundle != null) {
+                return applyPriorityToBundle(bundle.bundle.id) ?: bundle
+            }
+        }
+
+        val nowMillis = System.currentTimeMillis()
+        val openBundle = bundleDao.findOpenCollectingBundle(rule.id, nowMillis)
+        val bundle = if (openBundle != null) {
+            openBundle.copy(updatedAtMillis = nowMillis).also { bundleDao.upsertBundle(it) }
+        } else {
+            val newId = "bundle_${UUID.randomUUID().toString().take(8)}"
+            AlertBundleEntity(
+                id = newId,
+                ruleId = rule.id,
+                appName = rule.appName,
+                packageName = rule.packageName,
+                iconKey = rule.iconKey,
+                accentHex = rule.accentHex,
+                title = "${rule.appName} Alert Bundle",
+                movementSummary = "Collecting alerts within ${rule.windowSeconds}s window…",
+                selectionRationale = "Choosing highest-priority device title as alerts arrive…",
+                status = BundleStatus.COLLECTING,
+                windowSeconds = rule.windowSeconds,
+                windowEndsAtMillis = nowMillis + rule.windowSeconds * 1000L,
+                startedAtMillis = postedAtMillis,
+                updatedAtMillis = nowMillis,
+                isExpanded = false,
+                notificationId = abs(newId.hashCode())
+            ).also { bundleDao.upsertBundle(it) }
+        }
+
+        val event = CameraEventEntity(
+            id = "ev_${UUID.randomUUID().toString().take(8)}",
+            bundleId = bundle.id,
+            cameraZone = title.ifBlank { rule.appName },
+            caption = caption.ifBlank { "Notification captured" },
+            imageRef = imageRef,
+            capturedAtMillis = postedAtMillis,
+            sourceKey = sourceKey,
+            searchText = searchText
+        )
+        eventDao.insertEvent(event)
+
+        val priorities = priorityDao.getPrioritiesSnapshot()
+        val updatedItem = bundleDao.getBundleWithEvents(bundle.id)!!
+        val sel = CameraPriorityMatcher.selectCover(
+            updatedItem.sortedEvents,
+            priorities,
+            rule.thumbnailPriority
+        )
+        eventDao.updateEvents(sel.updatedEvents)
+        val distinctCount = updatedItem.events.size
+        val dynamicTitle = if (distinctCount >= rule.minEventsToBundle) {
+            "${rule.appName} · $distinctCount alerts folded"
+        } else {
+            title.ifBlank { "${rule.appName} Alert" }
+        }
+        bundleDao.upsertBundle(
+            updatedItem.bundle.copy(
+                title = dynamicTitle,
+                bestEventId = sel.bestEventId,
+                movementSummary = sel.movementSummary,
+                selectionRationale = sel.selectionRationale,
+                updatedAtMillis = nowMillis
+            )
+        )
+        return bundleDao.getBundleWithEvents(bundle.id)!!
+    }
+
+    suspend fun getAllReferencedImageRefs(): Set<String> = eventDao.getAllImageRefs().toSet()
 
     suspend fun createBundleFromImages(
         rule: AppRuleEntity,

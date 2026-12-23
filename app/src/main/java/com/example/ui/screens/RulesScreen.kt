@@ -502,7 +502,7 @@ private fun AddCameraTitleDialog(
         text = {
             Column {
                 Text(
-                    text = "Enter the device name (camera, door sensor, motion sensor, alarm, etc.) as it appears on the notification.",
+                    text = "Enter the device name (camera, door sensor, motion sensor, alarm, etc.) — AlertFold matches it anywhere inside the notification, ignoring capitals or lowercase.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

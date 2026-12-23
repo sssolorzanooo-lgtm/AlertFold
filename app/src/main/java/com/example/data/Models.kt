@@ -101,7 +101,9 @@ data class CameraEventEntity(
     val imageRef: String,
     val capturedAtMillis: Long,
     val priorityRank: Int = 0, // 1-based match position in user's device title list; 0 = unmatched
-    val matchLabel: String = ""
+    val matchLabel: String = "",
+    val sourceKey: String = "", // System StatusBarNotification key for update deduplication
+    val searchText: String = "" // Full combined notification text (title, body, big text, subtext, lines)
 )
 
 data class BundleWithEvents(
@@ -161,31 +163,44 @@ object CameraPriorityMatcher {
         )
     }
 
+    private val whitespaceRegex = Regex("\\s+")
+
+    private fun normalizeText(value: String): String =
+        value.trim().lowercase(java.util.Locale.ROOT).replace(whitespaceRegex, " ")
+
     /**
-     * Matches a notification title against the user's ordered enabled camera priorities.
-     * Exact case-insensitive matches take precedence over substring matches.
+     * Matches enabled device priority titles case-insensitively across the entire notification
+     * (title, body text, expanded big text, subtext, summary text, and text lines).
+     * Exact title matches take precedence, then highest-priority match anywhere inside the text.
      */
     fun findMatch(
         notificationTitle: String,
+        fullNotificationText: String,
         orderedPriorities: List<CameraPriorityEntity>
     ): Pair<Int, CameraPriorityEntity>? {
-        val normalized = notificationTitle.trim().lowercase()
-        if (normalized.isEmpty()) return null
+        val normTitle = normalizeText(notificationTitle)
+        val normFull = normalizeText("$notificationTitle $fullNotificationText")
+        if (normTitle.isEmpty() && normFull.isEmpty()) return null
 
         val enabledSorted = orderedPriorities
             .filter { it.enabled }
             .sortedBy { it.sortOrder }
 
-        // Pass 1: exact title match
-        enabledSorted.forEachIndexed { index, priority ->
-            if (normalized == priority.title.trim().lowercase()) {
-                return (index + 1) to priority
+        // Pass 1: exact case-insensitive title match
+        if (normTitle.isNotEmpty()) {
+            enabledSorted.forEachIndexed { index, priority ->
+                val key = normalizeText(priority.title)
+                if (key.isNotEmpty() && normTitle == key) {
+                    return (index + 1) to priority
+                }
             }
         }
-        // Pass 2: notification title contains priority keyword (e.g. "Eufy Walkway Cam" -> "Walkway")
+
+        // Pass 2: case-insensitive substring match anywhere inside the entire notification
+        // (title, body sentence, big text, subtext, summary, multi-line extras), checked in priority order.
         enabledSorted.forEachIndexed { index, priority ->
-            val key = priority.title.trim().lowercase()
-            if (key.isNotEmpty() && normalized.contains(key)) {
+            val key = normalizeText(priority.title)
+            if (key.isNotEmpty() && normFull.contains(key)) {
                 return (index + 1) to priority
             }
         }
@@ -198,10 +213,16 @@ object CameraPriorityMatcher {
         mode: ThumbnailPriority
     ): PrioritySelectionResult {
         val sorted = events.sortedBy { it.capturedAtMillis }
+        val matchedTitlesByEventId = mutableMapOf<String, String>()
         val rankedEvents = sorted.map { ev ->
-            val match = findMatch(ev.cameraZone, orderedPriorities)
+            val fullText = buildString {
+                if (ev.caption.isNotBlank()) append(ev.caption).append(' ')
+                if (ev.searchText.isNotBlank()) append(ev.searchText)
+            }
+            val match = findMatch(ev.cameraZone, fullText, orderedPriorities)
             if (match != null) {
                 val (rank, priority) = match
+                matchedTitlesByEventId[ev.id] = priority.title
                 ev.copy(
                     priorityRank = rank,
                     matchLabel = "#$rank · ${priority.title}"
@@ -214,7 +235,10 @@ object CameraPriorityMatcher {
             }
         }
 
-        val route = rankedEvents.map { it.cameraZone }.distinct().joinToString(" → ")
+        fun displayName(ev: CameraEventEntity): String =
+            matchedTitlesByEventId[ev.id] ?: ev.cameraZone
+
+        val route = rankedEvents.map(::displayName).distinct().joinToString(" → ")
         val spanSec = if (rankedEvents.size >= 2) {
             ((rankedEvents.last().capturedAtMillis - rankedEvents.first().capturedAtMillis) / 1000L)
                 .toInt()
@@ -228,7 +252,7 @@ object CameraPriorityMatcher {
             return PrioritySelectionResult(
                 bestEventId = latest.id,
                 movementSummary = summary,
-                selectionRationale = "Most recent rule · Showing latest notification (${latest.cameraZone}).",
+                selectionRationale = "Most recent rule · Showing latest notification (${displayName(latest)}).",
                 updatedEvents = rankedEvents
             )
         }
@@ -239,17 +263,18 @@ object CameraPriorityMatcher {
             .firstOrNull()
 
         return if (winner != null) {
+            val winnerLabel = displayName(winner)
             val others = rankedEvents
-                .map { it.cameraZone }
+                .map(::displayName)
                 .distinct()
-                .filterNot { it.equals(winner.cameraZone, ignoreCase = true) }
+                .filterNot { it.equals(winnerLabel, ignoreCase = true) }
             val overNote = if (others.isNotEmpty()) {
                 " over ${others.joinToString(", ")}"
             } else ""
             PrioritySelectionResult(
                 bestEventId = winner.id,
                 movementSummary = summary,
-                selectionRationale = "Priority #${winner.priorityRank} · ${winner.cameraZone} chosen$overNote.",
+                selectionRationale = "Priority #${winner.priorityRank} · $winnerLabel chosen$overNote.",
                 updatedEvents = rankedEvents
             )
         } else {

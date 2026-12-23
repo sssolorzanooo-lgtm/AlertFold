@@ -11,9 +11,11 @@ import com.example.data.BundleStatus
 import com.example.data.BundleWithEvents
 import com.example.data.CameraEventEntity
 import com.example.data.CameraPriorityEntity
+import com.example.data.ImageUtils
 import com.example.data.UserPreferences
 import com.example.data.UserPreferencesRepository
 import com.example.notifications.LocalNotificationPublisher
+import com.example.notifications.NotificationAccessHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +55,7 @@ data class MainUiState(
     val cameraPriorities: List<CameraPriorityEntity> = emptyList(),
     val preferences: UserPreferences = UserPreferences(),
     val hasNotificationPermission: Boolean = false,
+    val hasNotificationAccess: Boolean = false,
     val nowMillis: Long = System.currentTimeMillis(),
     val activeSimulation: ActiveSimulationState? = null,
     val selectedRuleIdForSim: String = "rule_eufy",
@@ -73,6 +76,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _currentTab = MutableStateFlow(AppTab.BUNDLES)
     private val _nowMillis = MutableStateFlow(System.currentTimeMillis())
     private val _hasNotifPerm = MutableStateFlow(notificationPublisher.hasNotificationPermission())
+    private val _hasNotifAccess = MutableStateFlow(NotificationAccessHelper.isNotificationAccessEnabled(application))
     private val _activeSimulation = MutableStateFlow<ActiveSimulationState?>(null)
     private val _selectedRuleIdForSim = MutableStateFlow("rule_eufy")
     private val _inspectedBundleId = MutableStateFlow<String?>(null)
@@ -94,17 +98,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         combine(
             prefsRepository.preferences,
             _hasNotifPerm,
+            _hasNotifAccess,
             _nowMillis,
-            _activeSimulation,
-            _selectedRuleIdForSim
-        ) { prefs, hasPerm, now, activeSim, simRuleId ->
-            TuplePrefs(prefs, hasPerm, now, activeSim, simRuleId)
+            _activeSimulation
+        ) { prefs, hasPerm, hasAccess, now, activeSim ->
+            TuplePrefs(prefs, hasPerm, hasAccess, now, activeSim)
         },
         combine(
+            _selectedRuleIdForSim,
             _inspectedBundleId,
             _inspectedEvent
-        ) { inspectedId, inspectedEv ->
-            inspectedId to inspectedEv
+        ) { simRuleId, inspectedId, inspectedEv ->
+            Triple(simRuleId, inspectedId, inspectedEv)
         }
     ) { first, second, inspected ->
         MainUiState(
@@ -115,16 +120,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             cameraPriorities = first.priorities,
             preferences = second.prefs,
             hasNotificationPermission = second.hasNotifPerm,
+            hasNotificationAccess = second.hasNotifAccess,
             nowMillis = second.nowMillis,
             activeSimulation = second.activeSim,
-            selectedRuleIdForSim = second.simRuleId,
-            inspectedBundleId = inspected.first,
-            inspectedEvent = inspected.second
+            selectedRuleIdForSim = inspected.first,
+            inspectedBundleId = inspected.second,
+            inspectedEvent = inspected.third
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = MainUiState(hasNotificationPermission = notificationPublisher.hasNotificationPermission())
+        initialValue = MainUiState(
+            hasNotificationPermission = notificationPublisher.hasNotificationPermission(),
+            hasNotificationAccess = NotificationAccessHelper.isNotificationAccessEnabled(application)
+        )
     )
 
     init {
@@ -145,6 +154,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshNotificationPermission() {
         _hasNotifPerm.value = notificationPublisher.hasNotificationPermission()
+        _hasNotifAccess.value = NotificationAccessHelper.isNotificationAccessEnabled(getApplication())
+    }
+
+    fun openNotificationAccessSettings() {
+        NotificationAccessHelper.openNotificationAccessSettings(getApplication())
     }
 
     fun markNotificationPermissionRequested() {
@@ -172,7 +186,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissBundle(bundleId: String, title: String) {
         viewModelScope.launch {
+            val target = repository.getBundleWithEvents(bundleId)
             repository.dismissBundle(bundleId)
+            if (target != null) {
+                notificationPublisher.cancelBundleNotification(target.bundle.notificationId)
+            }
             _toasts.tryEmit(UiToast.DismissedBundle(bundleId, "Dismissed \"$title\""))
         }
     }
@@ -339,13 +357,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setThumbnailSettleSeconds(seconds: Int) {
+        viewModelScope.launch {
+            prefsRepository.setThumbnailSettleSeconds(seconds)
+            _toasts.tryEmit(UiToast.Info("Thumbnail settle wait set to up to ${seconds}s."))
+        }
+    }
+
+    fun setAutoDismissOriginals(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setAutoDismissOriginals(enabled)
+        }
+    }
+
     fun sendShadePreviewNotification() {
         viewModelScope.launch {
             refreshNotificationPermission()
             val sample = uiState.value.bundles.firstOrNull { it.bundle.status == BundleStatus.READY }
                 ?: uiState.value.bundles.firstOrNull()
             if (sample == null) {
-                _toasts.tryEmit(UiToast.Info("Create or restore a bundle first to preview a notification."))
+                _toasts.tryEmit(UiToast.Info("Wait for a notification or fold a custom burst first."))
                 return@launch
             }
             val posted = notificationPublisher.publishBundleNotification(sample)
@@ -360,6 +391,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearDismissedHistory() {
         viewModelScope.launch {
             repository.clearDismissedHistory()
+            val remainingRefs = repository.getAllReferencedImageRefs()
+            ImageUtils.pruneUnusedThumbnails(getApplication(), remainingRefs)
             _toasts.tryEmit(UiToast.Info("Dismissed bundle history cleared."))
         }
     }
@@ -375,8 +408,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private data class TuplePrefs(
         val prefs: UserPreferences,
         val hasNotifPerm: Boolean,
+        val hasNotifAccess: Boolean,
         val nowMillis: Long,
-        val activeSim: ActiveSimulationState?,
-        val simRuleId: String
+        val activeSim: ActiveSimulationState?
     )
 }

@@ -233,6 +233,7 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                             totalAlertsFolded = state.totalAlertsFolded,
                             notificationsSaved = state.notificationsSaved,
                             hasNotificationPermission = state.hasNotificationPermission,
+                            hasNotificationAccess = state.hasNotificationAccess,
                             cameraOrderPreview = state.cameraPriorities
                                 .filter { it.enabled }
                                 .sortedBy { it.sortOrder }
@@ -243,6 +244,7 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                                 viewModel.markNotificationPermissionRequested()
                                 viewModel.refreshNotificationPermission()
                             },
+                            onOpenNotificationAccess = viewModel::openNotificationAccessSettings,
                             onToggleExpand = viewModel::toggleBundleExpanded,
                             onDismissBundle = viewModel::dismissBundle,
                             onOpenApp = viewModel::openSourceApp,
@@ -276,6 +278,7 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                         )
                         AppTab.SETTINGS -> SettingsScreen(
                             hasNotificationPermission = state.hasNotificationPermission,
+                            hasNotificationAccess = state.hasNotificationAccess,
                             preferences = state.preferences,
                             cameraPriorities = state.cameraPriorities,
                             dismissedCount = state.dismissedCount,
@@ -283,7 +286,10 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                                 viewModel.markNotificationPermissionRequested()
                                 viewModel.refreshNotificationPermission()
                             },
+                            onOpenNotificationAccess = viewModel::openNotificationAccessSettings,
                             onToggleAutoNotify = viewModel::setAutoNotifyEnabled,
+                            onToggleAutoDismissOriginals = viewModel::setAutoDismissOriginals,
+                            onSelectSettleDelay = viewModel::setThumbnailSettleSeconds,
                             onSelectDefaultWindow = viewModel::setDefaultWindowSeconds,
                             onSendShadePreview = viewModel::sendShadePreviewNotification,
                             onEditCameraOrder = { viewModel.selectTab(AppTab.RULES) },

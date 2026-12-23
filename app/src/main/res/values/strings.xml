@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">AlertFold</string>
+    <string name="listener_service_label">AlertFold Notification Summarizer</string>
 
     <!-- Navigation -->
     <string name="nav_bundles">Bundles</string>
@@ -52,8 +53,8 @@
     <string name="settings_notif_title">System Notifications</string>
     <string name="settings_grant_permission">Allow Notifications</string>
     <string name="settings_send_test">Send Shade Preview</string>
-    <string name="settings_compliance_title">Creator Program-Compliant Mode</string>
-    <string name="settings_compliance_body">This build works 100% locally without reading other apps\' notifications via NotificationListenerService or querying all installed packages. It uses local Android notifications (POST_NOTIFICATIONS), targeted app links, the Photo Picker, and the in-app Burst Lab.</string>
+    <string name="settings_compliance_title">Local Listener Mode (Personal APK)</string>
+    <string name="settings_compliance_body">AlertFold listens only to enabled apps in your App Rules using Android Notification Access, waits up to your settle delay for the full thumbnail, saves it privately on-device, and dismisses the original alert. Zero internet access, cloud calls, or broad storage permissions are used. (Note: NotificationListenerService is intended for personal/sideloaded APKs, not Google Play Creator Program distribution.)</string>
     <string name="settings_priority_title">Device Priority Order</string>
     <string name="settings_priority_body">Thumbnails are chosen automatically by matching the notification title (cameras, door sensors, motion sensors, alarms, etc.) against your ordered list—no cloud service, API key, or internet required.</string>
     <string name="settings_clear_history">Clear Dismissed History</string>

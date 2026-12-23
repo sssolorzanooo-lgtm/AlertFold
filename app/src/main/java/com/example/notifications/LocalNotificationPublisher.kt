@@ -149,6 +149,13 @@ class LocalNotificationPublisher(private val context: Context) {
         }
     }
 
+    fun cancelBundleNotification(notificationId: Int) {
+        if (notificationId == 0) return
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(notificationId)
+        }
+    }
+
     fun tryOpenSourceApp(packageName: String): Boolean {
         val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

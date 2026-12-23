@@ -77,4 +77,59 @@ object ImageUtils {
         }
         return inSampleSize
     }
+
+    fun savePrivateThumbnail(context: Context, bitmap: Bitmap, maxEdgePx: Int = 1024): String? {
+        return try {
+            val dir = java.io.File(context.filesDir, "captured_thumbs").apply { mkdirs() }
+            val longest = maxOf(bitmap.width, bitmap.height)
+            val toSave = if (longest > maxEdgePx) {
+                val scale = maxEdgePx.toFloat() / longest.toFloat()
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * scale).toInt().coerceAtLeast(1),
+                    (bitmap.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                bitmap
+            }
+            val file = java.io.File(dir, "thumb_${java.util.UUID.randomUUID().toString().take(12)}.jpg")
+            java.io.FileOutputStream(file).use { out ->
+                toSave.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            }
+            if (toSave !== bitmap) {
+                toSave.recycle()
+            }
+            Uri.fromFile(file).toString()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed saving private thumbnail", e)
+            null
+        }
+    }
+
+    fun deletePrivateThumbnail(imageRef: String) {
+        if (!imageRef.startsWith("file://")) return
+        runCatching {
+            val path = Uri.parse(imageRef).path ?: return
+            if (path.contains("/captured_thumbs/")) {
+                java.io.File(path).takeIf { it.exists() }?.delete()
+            }
+        }
+    }
+
+    fun pruneUnusedThumbnails(context: Context, activeImageRefs: Set<String>) {
+        runCatching {
+            val dir = java.io.File(context.filesDir, "captured_thumbs")
+            if (!dir.exists()) return
+            val keepPaths = activeImageRefs
+                .filter { it.startsWith("file://") }
+                .mapNotNull { Uri.parse(it).path }
+                .toSet()
+            dir.listFiles()?.forEach { file ->
+                if (file.absolutePath !in keepPaths) {
+                    file.delete()
+                }
+            }
+        }
+    }
 }

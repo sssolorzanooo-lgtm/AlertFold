@@ -105,10 +105,12 @@ fun BundlesScreen(
     totalAlertsFolded: Int,
     notificationsSaved: Int,
     hasNotificationPermission: Boolean,
+    hasNotificationAccess: Boolean,
     cameraOrderPreview: String,
     nowMillis: Long,
     activeSimulation: ActiveSimulationState?,
     onPermissionResult: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
     onToggleExpand: (bundleId: String, currentlyExpanded: Boolean) -> Unit,
     onDismissBundle: (bundleId: String, title: String) -> Unit,
     onOpenApp: (packageName: String, appName: String) -> Unit,
@@ -153,9 +155,11 @@ fun BundlesScreen(
             item(key = "empty_state") {
                 FreshSetupCard(
                     hasNotificationPermission = hasNotificationPermission,
+                    hasNotificationAccess = hasNotificationAccess,
                     activeRulesCount = activeRulesCount,
                     cameraOrderPreview = cameraOrderPreview,
                     onPermissionResult = onPermissionResult,
+                    onOpenNotificationAccess = onOpenNotificationAccess,
                     onGoToRules = onGoToRules
                 )
             }
@@ -923,9 +927,11 @@ private fun TimelineEventRow(
 @Composable
 private fun FreshSetupCard(
     hasNotificationPermission: Boolean,
+    hasNotificationAccess: Boolean,
     activeRulesCount: Int,
     cameraOrderPreview: String,
     onPermissionResult: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
     onGoToRules: () -> Unit
 ) {
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -988,9 +994,9 @@ private fun FreshSetupCard(
                 icon = if (hasNotificationPermission) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
                 title = "System Notifications",
                 subtitle = if (hasNotificationPermission) {
-                    "Ready to show grouped camera summaries"
+                    "Ready to post folded summaries"
                 } else {
-                    "Allow notifications to receive folded alerts"
+                    "Allow AlertFold to post summary alerts"
                 },
                 isComplete = hasNotificationPermission,
                 actionLabel = if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "Allow" else null,
@@ -999,6 +1005,21 @@ private fun FreshSetupCard(
                         permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            SetupStepRow(
+                icon = if (hasNotificationAccess) Icons.Rounded.CheckCircle else Icons.Rounded.Shield,
+                title = "Notification Access",
+                subtitle = if (hasNotificationAccess) {
+                    "Listening for enabled apps & dismissing originals"
+                } else {
+                    "Grant access so AlertFold can read & dismiss Eufy alerts"
+                },
+                isComplete = hasNotificationAccess,
+                actionLabel = if (hasNotificationAccess) "Manage" else "Allow",
+                onAction = onOpenNotificationAccess
             )
 
             Spacer(modifier = Modifier.height(10.dp))
