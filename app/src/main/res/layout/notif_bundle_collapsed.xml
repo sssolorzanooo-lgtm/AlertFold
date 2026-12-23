@@ -59,18 +59,13 @@
     </LinearLayout>
 
     <TextView
-        android:id="@+id/notif_toggle_button"
+        android:id="@+id/notif_time"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:background="@drawable/bg_notif_pill_cyan"
-        android:gravity="center"
-        android:minWidth="58dp"
-        android:paddingLeft="9dp"
-        android:paddingTop="7dp"
-        android:paddingRight="9dp"
-        android:paddingBottom="7dp"
-        android:text="Expand"
-        android:textColor="#FFE3E3E3"
-        android:textSize="11sp"
-        android:textStyle="bold" />
+        android:layout_gravity="top"
+        android:layout_marginTop="4dp"
+        android:gravity="end"
+        android:maxLines="1"
+        android:textColor="#FFC4C7C5"
+        android:textSize="11sp" />
 </LinearLayout>

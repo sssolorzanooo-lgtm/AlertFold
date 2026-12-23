@@ -64,20 +64,13 @@
         </LinearLayout>
 
         <TextView
-            android:id="@+id/notif_toggle_button"
+            android:id="@+id/notif_time"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/bg_notif_pill_cyan"
-            android:gravity="center"
-            android:minWidth="64dp"
-            android:paddingLeft="10dp"
-            android:paddingTop="6dp"
-            android:paddingRight="10dp"
-            android:paddingBottom="6dp"
-            android:text="Collapse"
-            android:textColor="#FFE3E3E3"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:gravity="end"
+            android:maxLines="1"
+            android:textColor="#FFC4C7C5"
+            android:textSize="11sp" />
     </LinearLayout>
 
     <!-- Up to 4 tappable event rows with individual thumbnails (fits cleanly within Android 256dp cap) -->

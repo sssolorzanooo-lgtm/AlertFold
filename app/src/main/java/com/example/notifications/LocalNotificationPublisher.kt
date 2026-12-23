@@ -20,11 +20,10 @@ import com.example.R
 import com.example.data.BundleWithEvents
 import com.example.data.CameraEventEntity
 import com.example.data.ImageUtils
+import android.text.format.DateFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 private const val TAG = "LocalNotifPublisher"
 const val CHANNEL_BUNDLED_ALERTS = "bundled_camera_alerts"
@@ -164,32 +163,6 @@ class LocalNotificationPublisher(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val expandIntent = Intent(context, EufyAlertNotifActionReceiver::class.java).apply {
-            action = ACTION_TOGGLE_SHADE_EXPANDED
-            putExtra(EXTRA_BUNDLE_ID, bundle.id)
-            putExtra(EXTRA_TARGET_EXPANDED, true)
-        }
-        val expandReqCode = ((safeNotifId xor 0x55AA) and 0x7FFFFFFF).coerceAtLeast(1)
-        val expandPendingIntent = PendingIntent.getBroadcast(
-            context,
-            expandReqCode,
-            expandIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val collapseIntent = Intent(context, EufyAlertNotifActionReceiver::class.java).apply {
-            action = ACTION_TOGGLE_SHADE_EXPANDED
-            putExtra(EXTRA_BUNDLE_ID, bundle.id)
-            putExtra(EXTRA_TARGET_EXPANDED, false)
-        }
-        val collapseReqCode = ((safeNotifId xor 0x22DD) and 0x7FFFFFFF).coerceAtLeast(1)
-        val collapsePendingIntent = PendingIntent.getBroadcast(
-            context,
-            collapseReqCode,
-            collapseIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
         // Header tap fires the winning priority event's copied Eufy action directly (zero trampoline).
         val winnerPendingIntent = best?.let {
             EventActionVault.getPendingIntent(it.id, it.sourceKey)
@@ -226,31 +199,32 @@ class LocalNotificationPublisher(private val context: Context) {
             }
         }
 
+        val timeFmt = DateFormat.getTimeFormat(context)
+        val receivedAtMillis = events.lastOrNull()?.capturedAtMillis ?: bundle.updatedAtMillis
+        val receivedTimeText = timeFmt.format(Date(receivedAtMillis))
+
         val collapsedViews = RemoteViews(context.packageName, R.layout.notif_bundle_collapsed).apply {
             setTextViewText(R.id.notif_title, summaryTitle)
             setTextViewText(R.id.notif_subtitle, routeText)
-            setTextViewText(R.id.notif_toggle_button, "Expand")
+            setTextViewText(R.id.notif_time, receivedTimeText)
             if (coverThumb != null) {
                 setImageViewBitmap(R.id.notif_cover_thumb, coverThumb)
             } else {
                 setImageViewResource(R.id.notif_cover_thumb, R.drawable.ic_stat_alertfold)
             }
             setOnClickPendingIntent(R.id.notif_header, winnerPendingIntent)
-            setOnClickPendingIntent(R.id.notif_toggle_button, expandPendingIntent)
         }
 
-        val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
         val expandedViews = RemoteViews(context.packageName, R.layout.notif_bundle_expanded).apply {
             setTextViewText(R.id.notif_title, summaryTitle)
             setTextViewText(R.id.notif_subtitle, winnerSubtitle)
-            setTextViewText(R.id.notif_toggle_button, "Collapse")
+            setTextViewText(R.id.notif_time, receivedTimeText)
             if (coverThumb != null) {
                 setImageViewBitmap(R.id.notif_cover_thumb, coverThumb)
             } else {
                 setImageViewResource(R.id.notif_cover_thumb, R.drawable.ic_stat_alertfold)
             }
             setOnClickPendingIntent(R.id.notif_header, winnerPendingIntent)
-            setOnClickPendingIntent(R.id.notif_toggle_button, collapsePendingIntent)
 
             expandedRowIds.forEachIndexed { idx, rowIds ->
                 val ev = visibleEvents.getOrNull(idx)
@@ -298,14 +272,12 @@ class LocalNotificationPublisher(private val context: Context) {
             }
         }
 
-        val bigViewToUse = if (bundle.isShadeExpanded) expandedViews else collapsedViews
-
         val customBuilder = NotificationCompat.Builder(context, CHANNEL_BUNDLED_ALERTS)
             .setSmallIcon(R.drawable.ic_stat_alertfold)
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))
             .setContentTitle(summaryTitle)
             .setContentText(routeText)
-            .setWhen(bundle.updatedAtMillis)
+            .setWhen(receivedAtMillis)
             .setShowWhen(true)
             .setPriority(
                 if (silentUpdate) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_HIGH
@@ -314,10 +286,10 @@ class LocalNotificationPublisher(private val context: Context) {
             .setSilent(silentUpdate)
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setAutoCancel(false) // Keep bundle visible when user taps an event or toggles Collapse/Expand
+            .setAutoCancel(false) // Keep bundle visible when user taps an event
             .setContentIntent(winnerPendingIntent)
             .setCustomContentView(collapsedViews)
-            .setCustomBigContentView(bigViewToUse)
+            .setCustomBigContentView(expandedViews)
             .setCustomHeadsUpContentView(collapsedViews)
 
         val inboxFallbackBuilder = NotificationCompat.Builder(context, CHANNEL_BUNDLED_ALERTS)
