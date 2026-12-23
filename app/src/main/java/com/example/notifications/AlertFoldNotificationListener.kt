@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import com.example.data.AlertBundlerRepository
 import com.example.data.AlertFoldDatabase
 import com.example.data.AppRuleEntity
+import com.example.data.BundleStatus
 import com.example.data.ImageUtils
 import com.example.data.UserPreferencesRepository
 import kotlinx.coroutines.CancellationException
@@ -25,34 +26,77 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 
-private const val TAG = "AlertFoldListener"
+private const val TAG = "EufyAlertListener"
 private const val MIN_SNAPSHOT_EDGE_PX = 128
+private const val POST_SETTLE_GRACE_MS = 150L
+private const val MAX_PENDING_WAIT_LOOPS = 16 // up to ~8s waiting for in-flight settles
 
 class AlertFoldNotificationListener : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingJobs = ConcurrentHashMap<String, Job>()
+    private val pendingPackages = ConcurrentHashMap<String, String>()
+    private val windowFinalizeJobs = ConcurrentHashMap<String, Job>()
+    private val bundleMutex = Mutex()
 
     private lateinit var repository: AlertBundlerRepository
     private lateinit var prefsRepository: UserPreferencesRepository
     private lateinit var notificationPublisher: LocalNotificationPublisher
 
+    companion object {
+        @Volatile
+        private var instanceRef: WeakReference<AlertFoldNotificationListener>? = null
+
+        /**
+         * Safely dismisses the specified original notification keys if the listener is connected.
+         * Called only after a bundled summary notification has been successfully posted.
+         */
+        fun dismissOriginalsIfConnected(sourceKeys: List<String>) {
+            val service = instanceRef?.get() ?: return
+            val uniqueKeys = sourceKeys.filter { it.isNotBlank() }.distinct()
+            if (uniqueKeys.isEmpty()) return
+            service.serviceScope.launch {
+                service.dismissSourceKeys(uniqueKeys)
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        instanceRef = WeakReference(this)
         val db = AlertFoldDatabase.getInstance(applicationContext)
         repository = AlertBundlerRepository(db)
         prefsRepository = UserPreferencesRepository(applicationContext)
         notificationPublisher = LocalNotificationPublisher(applicationContext)
         serviceScope.launch {
             repository.ensureSeeded()
+            rescheduleOpenBundles()
+        }
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        instanceRef = WeakReference(this)
+        serviceScope.launch {
+            repository.ensureSeeded()
+            rescheduleOpenBundles()
         }
     }
 
     override fun onDestroy() {
+        if (instanceRef?.get() === this) {
+            instanceRef = null
+        }
         pendingJobs.values.forEach { it.cancel() }
         pendingJobs.clear()
+        pendingPackages.clear()
+        windowFinalizeJobs.values.forEach { it.cancel() }
+        windowFinalizeJobs.clear()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -81,6 +125,7 @@ class AlertFoldNotificationListener : NotificationListenerService() {
 
         // Cancel any previous settle timer for this notification key when Android updates it.
         pendingJobs.remove(notifKey)?.cancel()
+        pendingPackages[notifKey] = sourcePkg
 
         val job = serviceScope.launch {
             try {
@@ -89,22 +134,24 @@ class AlertFoldNotificationListener : NotificationListenerService() {
 
                 // If a rich snapshot image hasn't arrived yet, wait up to thumbnailSettleSeconds
                 // (default 5s). If an update with a picture arrives sooner, onNotificationPosted
-                // cancels this timer and finalizes immediately.
+                // cancels this timer and captures immediately.
                 if (!extracted.hasSnapshotImage) {
                     val waitMs = prefs.thumbnailSettleSeconds.coerceIn(1, 15) * 1000L
                     delay(waitMs)
                 }
 
-                finalizeCapturedNotification(
+                // Record the settled notification into the active bundling window,
+                // keeping the original alert visible in the drawer until the bundle finishes
+                // AND the summary notification is actually posted.
+                captureAndScheduleWindow(
                     rule = rule,
                     sourceKey = notifKey,
+                    sourcePkg = sourcePkg,
                     title = extracted.title,
                     caption = extracted.caption,
                     searchText = extracted.searchText,
                     bitmap = extracted.bitmap,
-                    postedAtMillis = statusBarNotif.postTime.takeIf { it > 0L } ?: System.currentTimeMillis(),
-                    autoDismiss = prefs.autoDismissOriginals,
-                    autoNotifyGlobal = prefs.autoNotifyEnabled
+                    postedAtMillis = statusBarNotif.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -112,6 +159,7 @@ class AlertFoldNotificationListener : NotificationListenerService() {
                 Log.e(TAG, "Error handling notification key=$notifKey pkg=$sourcePkg", e)
             } finally {
                 pendingJobs.remove(notifKey)
+                pendingPackages.remove(notifKey)
             }
         }
         pendingJobs[notifKey] = job
@@ -121,18 +169,18 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         val key = sbn?.key ?: return
         // User or source app cleared it before the settle timer fired.
         pendingJobs.remove(key)?.cancel()
+        pendingPackages.remove(key)
     }
 
-    private suspend fun finalizeCapturedNotification(
+    private suspend fun captureAndScheduleWindow(
         rule: AppRuleEntity,
         sourceKey: String,
+        sourcePkg: String,
         title: String,
         caption: String,
         searchText: String,
         bitmap: Bitmap?,
-        postedAtMillis: Long,
-        autoDismiss: Boolean,
-        autoNotifyGlobal: Boolean
+        postedAtMillis: Long
     ) {
         val savedImageRef = if (bitmap != null) {
             ImageUtils.savePrivateThumbnail(applicationContext, bitmap).orEmpty()
@@ -140,33 +188,132 @@ class AlertFoldNotificationListener : NotificationListenerService() {
             ""
         }
 
-        val updatedBundle = repository.recordLiveNotification(
-            rule = rule,
-            sourceKey = sourceKey,
-            title = title,
-            caption = caption,
-            searchText = searchText,
-            imageRef = savedImageRef,
-            postedAtMillis = postedAtMillis
-        )
-
-        // Dismiss the original notification once copied privately into AlertFold.
-        if (autoDismiss) {
-            runCatching {
-                cancelNotification(sourceKey)
-            }.onFailure { err ->
-                Log.w(TAG, "Could not dismiss original notification key=$sourceKey", err)
-            }
+        val updatedBundle = bundleMutex.withLock {
+            repository.recordLiveNotification(
+                rule = rule,
+                sourceKey = sourceKey,
+                title = title,
+                caption = caption,
+                searchText = searchText,
+                imageRef = savedImageRef,
+                postedAtMillis = postedAtMillis
+            )
         }
 
-        // Only replace/post the AlertFold summary notification once minEventsToBundle (default 2+)
-        // notifications have settled within the active bundling window.
-        val shouldPostSummary = rule.autoNotify &&
-            autoNotifyGlobal &&
-            updatedBundle.events.size >= rule.minEventsToBundle.coerceAtLeast(1)
+        Log.i(
+            TAG,
+            "Captured alert into bundle=${updatedBundle.bundle.id} count=${updatedBundle.events.size} windowEnds=${updatedBundle.bundle.windowEndsAtMillis}"
+        )
 
-        if (shouldPostSummary) {
-            notificationPublisher.publishBundleNotification(updatedBundle)
+        // Schedule window finalization if not already scheduled for this bundle.
+        // Do NOT dismiss originals yet — wait until all alerts in the window are bundled
+        // and the EufyAlert summary notification is confirmed posted to the drawer.
+        ensureWindowFinalizerScheduled(
+            bundleId = updatedBundle.bundle.id,
+            sourcePkg = sourcePkg,
+            windowEndsAtMillis = updatedBundle.bundle.windowEndsAtMillis
+        )
+    }
+
+    private suspend fun rescheduleOpenBundles() {
+        val openBundles = runCatching { repository.getCollectingBundlesSnapshot() }.getOrDefault(emptyList())
+        openBundles.forEach { item ->
+            ensureWindowFinalizerScheduled(
+                bundleId = item.bundle.id,
+                sourcePkg = item.bundle.packageName,
+                windowEndsAtMillis = item.bundle.windowEndsAtMillis
+            )
+        }
+    }
+
+    private fun ensureWindowFinalizerScheduled(
+        bundleId: String,
+        sourcePkg: String,
+        windowEndsAtMillis: Long
+    ) {
+        if (windowFinalizeJobs[bundleId]?.isActive == true) return
+
+        val job = serviceScope.launch {
+            try {
+                val delayMs = (windowEndsAtMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+                if (delayMs > 0L) {
+                    delay(delayMs)
+                }
+
+                // Wait briefly for any alert from this app that is currently finishing its thumbnail settle.
+                var loops = 0
+                while (loops < MAX_PENDING_WAIT_LOOPS && hasPendingSettleForPackage(sourcePkg)) {
+                    delay(500L)
+                    loops++
+                }
+
+                finalizeBundleAndNotify(bundleId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                Log.e(TAG, "Error finalizing bundle=$bundleId", e)
+            } finally {
+                windowFinalizeJobs.remove(bundleId)
+            }
+        }
+        windowFinalizeJobs[bundleId] = job
+    }
+
+    private fun hasPendingSettleForPackage(packageName: String): Boolean {
+        return pendingPackages.entries.any { (key, pkg) ->
+            pkg.equals(packageName, ignoreCase = true) && pendingJobs[key]?.isActive == true
+        }
+    }
+
+    private suspend fun finalizeBundleAndNotify(bundleId: String) {
+        val finalized = bundleMutex.withLock {
+            val current = repository.getBundleWithEvents(bundleId) ?: return@withLock null
+            // Skip if user already manually folded or dismissed this bundle.
+            if (current.bundle.status != BundleStatus.COLLECTING) return@withLock null
+            repository.finalizeBundle(bundleId)
+        } ?: return
+
+        val rule = repository.getRule(finalized.bundle.ruleId)
+        val prefs = prefsRepository.preferences.first()
+        val minNeeded = rule?.minEventsToBundle?.coerceAtLeast(1) ?: 2
+        val autoNotifyRule = rule?.autoNotify ?: true
+
+        val shouldPostSummary = autoNotifyRule &&
+            prefs.autoNotifyEnabled &&
+            finalized.events.size >= minNeeded
+
+        if (!shouldPostSummary) {
+            Log.i(
+                TAG,
+                "Bundle $bundleId finished with ${finalized.events.size} alert(s) (needs $minNeeded, autoNotifyRule=$autoNotifyRule, global=${prefs.autoNotifyEnabled}); keeping original notification(s) in drawer."
+            )
+            return
+        }
+
+        val posted = notificationPublisher.publishBundleNotification(finalized)
+        if (!posted) {
+            Log.w(
+                TAG,
+                "Bundle $bundleId summary was NOT posted (${notificationPublisher.getBlockReason() ?: "unknown"}); keeping original notification(s) visible."
+            )
+            return
+        }
+
+        if (prefs.autoDismissOriginals) {
+            // Brief grace pause so the summary notification is firmly in the shade before clearing originals.
+            delay(POST_SETTLE_GRACE_MS)
+            val sourceKeys = finalized.events.map { it.sourceKey }.filter { it.isNotBlank() }.distinct()
+            dismissSourceKeys(sourceKeys)
+        }
+    }
+
+    private fun dismissSourceKeys(sourceKeys: List<String>) {
+        sourceKeys.forEach { key ->
+            runCatching {
+                cancelNotification(key)
+            }.onFailure { err ->
+                Log.w(TAG, "Could not dismiss original notification key=$key", err)
+            }
         }
     }
 

@@ -1013,9 +1013,9 @@ private fun FreshSetupCard(
                 icon = if (hasNotificationAccess) Icons.Rounded.CheckCircle else Icons.Rounded.Shield,
                 title = "Notification Access",
                 subtitle = if (hasNotificationAccess) {
-                    "Listening for enabled apps & dismissing originals"
+                    "Keeps originals until bundled summary posts"
                 } else {
-                    "Grant access so EufyAlert can read & dismiss Eufy alerts"
+                    "Grant access so EufyAlert can read & bundle Eufy alerts"
                 },
                 isComplete = hasNotificationAccess,
                 actionLabel = if (hasNotificationAccess) "Manage" else "Allow",

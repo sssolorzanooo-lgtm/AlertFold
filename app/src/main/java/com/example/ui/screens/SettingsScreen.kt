@@ -181,7 +181,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Clear each source alert after thumbnail settles",
+                                text = "Clear originals only after EufyAlert posts the bundled summary",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -205,7 +205,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Waits up to ${preferences.thumbnailSettleSeconds}s for a picture before copying & dismissing.",
+                        text = "Waits up to ${preferences.thumbnailSettleSeconds}s per alert for a picture before adding it to the bundle.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

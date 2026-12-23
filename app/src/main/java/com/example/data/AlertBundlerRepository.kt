@@ -141,7 +141,8 @@ class AlertBundlerRepository(
     suspend fun applyPriorityToBundle(
         bundleId: String,
         cachedPriorities: List<CameraPriorityEntity>? = null,
-        forceClearManual: Boolean = false
+        forceClearManual: Boolean = false,
+        preserveCollectingStatus: Boolean = false
     ): BundleWithEvents? {
         val item = bundleDao.getBundleWithEvents(bundleId) ?: return null
         if (item.events.isEmpty()) return item
@@ -153,9 +154,14 @@ class AlertBundlerRepository(
         eventDao.updateEvents(result.updatedEvents)
 
         val keepManual = item.bundle.isManualCover && !forceClearManual
+        val nextStatus = if (preserveCollectingStatus && item.bundle.status == BundleStatus.COLLECTING) {
+            BundleStatus.COLLECTING
+        } else {
+            BundleStatus.READY
+        }
         bundleDao.upsertBundle(
             item.bundle.copy(
-                status = BundleStatus.READY,
+                status = nextStatus,
                 bestEventId = if (keepManual) item.bundle.bestEventId else result.bestEventId,
                 isManualCover = keepManual,
                 movementSummary = result.movementSummary,
@@ -228,7 +234,7 @@ class AlertBundlerRepository(
                 startedAtMillis = nowMillis,
                 updatedAtMillis = nowMillis,
                 isExpanded = true,
-                notificationId = abs(newId.hashCode())
+                notificationId = safeNotificationId(newId)
             ).also { bundleDao.upsertBundle(it) }
         }
 
@@ -295,7 +301,10 @@ class AlertBundlerRepository(
             )
             val bundle = bundleDao.getBundleWithEvents(existingEvent.bundleId)
             if (bundle != null) {
-                return applyPriorityToBundle(bundle.bundle.id) ?: bundle
+                return applyPriorityToBundle(
+                    bundleId = bundle.bundle.id,
+                    preserveCollectingStatus = true
+                ) ?: bundle
             }
         }
 
@@ -321,7 +330,7 @@ class AlertBundlerRepository(
                 startedAtMillis = postedAtMillis,
                 updatedAtMillis = nowMillis,
                 isExpanded = false,
-                notificationId = abs(newId.hashCode())
+                notificationId = safeNotificationId(newId)
             ).also { bundleDao.upsertBundle(it) }
         }
 
@@ -363,6 +372,45 @@ class AlertBundlerRepository(
         return bundleDao.getBundleWithEvents(bundle.id)!!
     }
 
+    suspend fun getCollectingBundlesSnapshot(): List<BundleWithEvents> =
+        bundleDao.getCollectingBundlesSnapshot()
+
+    /**
+     * Marks a collecting bundle READY and re-runs device title priority across all collected events.
+     */
+    suspend fun finalizeBundle(bundleId: String): BundleWithEvents? {
+        val item = bundleDao.getBundleWithEvents(bundleId) ?: return null
+        if (item.events.isEmpty()) return item
+        val rule = ruleDao.getRuleById(item.bundle.ruleId)
+        val priorities = priorityDao.getPrioritiesSnapshot()
+        val mode = rule?.thumbnailPriority ?: ThumbnailPriority.PRIORITY_ORDER
+        val sel = CameraPriorityMatcher.selectCover(item.sortedEvents, priorities, mode)
+        eventDao.updateEvents(sel.updatedEvents)
+
+        val minNeeded = rule?.minEventsToBundle?.coerceAtLeast(1) ?: 2
+        val dynamicTitle = if (item.events.size >= minNeeded) {
+            "${item.bundle.appName} · ${item.events.size} alerts folded"
+        } else {
+            item.bestEvent?.cameraZone?.ifBlank { item.bundle.title } ?: item.bundle.title
+        }
+        val keepManual = item.bundle.isManualCover
+        bundleDao.upsertBundle(
+            item.bundle.copy(
+                title = dynamicTitle,
+                status = BundleStatus.READY,
+                bestEventId = if (keepManual) item.bundle.bestEventId else sel.bestEventId,
+                movementSummary = sel.movementSummary,
+                selectionRationale = if (keepManual) {
+                    item.bundle.selectionRationale
+                } else {
+                    sel.selectionRationale
+                },
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+        return bundleDao.getBundleWithEvents(bundleId)
+    }
+
     suspend fun getAllReferencedImageRefs(): Set<String> = eventDao.getAllImageRefs().toSet()
 
     suspend fun createBundleFromImages(
@@ -401,7 +449,7 @@ class AlertBundlerRepository(
             updatedAtMillis = nowMillis + (rawEvents.size - 1).coerceAtLeast(0) * 4_000L,
             bestEventId = sel.bestEventId,
             isExpanded = true,
-            notificationId = abs(newId.hashCode())
+            notificationId = safeNotificationId(newId)
         )
         bundleDao.upsertBundle(bundle)
         eventDao.insertEvents(sel.updatedEvents)
@@ -435,4 +483,7 @@ class AlertBundlerRepository(
     suspend fun clearDismissedHistory() {
         bundleDao.deleteDismissedBundles()
     }
+
+    private fun safeNotificationId(bundleId: String): Int =
+        (abs(bundleId.hashCode() and 0x7FFFFFFF)).coerceAtLeast(1000)
 }

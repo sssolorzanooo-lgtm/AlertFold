@@ -245,10 +245,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val updated = repository.applyPriorityToBundle(bundleId, forceClearManual = true)
             if (updated != null) {
                 val winner = updated.bestEvent?.cameraZone ?: "latest"
-                _toasts.tryEmit(UiToast.Info("Applied device order — $winner selected."))
                 val rule = repository.getRule(updated.bundle.ruleId)
-                if (rule?.autoNotify == true && uiState.value.preferences.autoNotifyEnabled) {
-                    notificationPublisher.publishBundleNotification(updated)
+                val prefs = uiState.value.preferences
+                if (rule?.autoNotify == true && prefs.autoNotifyEnabled) {
+                    val posted = notificationPublisher.publishBundleNotification(updated)
+                    if (posted) {
+                        if (prefs.autoDismissOriginals) {
+                            com.example.notifications.AlertFoldNotificationListener.dismissOriginalsIfConnected(
+                                updated.events.map { it.sourceKey }
+                            )
+                        }
+                        _toasts.tryEmit(UiToast.Info("Bundled & posted — $winner selected."))
+                    } else {
+                        val reason = notificationPublisher.getBlockReason() ?: "check notification settings"
+                        _toasts.tryEmit(UiToast.Info("Applied order ($winner), but alert blocked: $reason."))
+                    }
+                } else {
+                    _toasts.tryEmit(UiToast.Info("Applied device order — $winner selected."))
                 }
             }
         }
@@ -444,7 +457,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (posted) {
                 _toasts.tryEmit(UiToast.Info("Summary notification sent — pull down your shade!"))
             } else {
-                _toasts.tryEmit(UiToast.Info("Allow notification permission first to preview in shade."))
+                val reason = notificationPublisher.getBlockReason() ?: "Allow notification permission first."
+                _toasts.tryEmit(UiToast.Info("Preview blocked: $reason."))
             }
         }
     }

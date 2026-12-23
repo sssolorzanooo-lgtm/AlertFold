@@ -49,7 +49,7 @@ class LocalNotificationPublisher(private val context: Context) {
     }
 
     fun hasNotificationPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
@@ -57,21 +57,71 @@ class LocalNotificationPublisher(private val context: Context) {
         } else {
             true
         }
+        return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    private fun isChannelEnabled(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val channel = manager.getNotificationChannel(CHANNEL_BUNDLED_ALERTS) ?: return true
+            return channel.importance != NotificationManager.IMPORTANCE_NONE
+        }
+        return true
+    }
+
+    fun getBlockReason(): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return "POST_NOTIFICATIONS runtime permission not granted"
+        }
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            return "App notifications are disabled in Android settings"
+        }
+        if (!isChannelEnabled()) {
+            return "Notification channel \"$CHANNEL_BUNDLED_ALERTS\" is disabled"
+        }
+        return null
     }
 
     suspend fun publishBundleNotification(item: BundleWithEvents): Boolean {
-        if (!hasNotificationPermission()) {
-            Log.w(TAG, "POST_NOTIFICATIONS not granted; skipping system notification.")
+        createChannelIfNeeded()
+
+        val blockReason = getBlockReason()
+        if (blockReason != null) {
+            Log.w(TAG, "Skipping system notification: $blockReason")
             return false
         }
 
         val bundle = item.bundle
         val events = item.sortedEvents
         val best = item.bestEvent
+        val safeNotifId = (bundle.notificationId and 0x7FFFFFFF).coerceAtLeast(1000)
 
-        val bigPicture: Bitmap? = best?.let { ev ->
+        val bigPicture: Bitmap? = best?.takeIf { it.imageRef.isNotBlank() }?.let { ev ->
             withContext(Dispatchers.IO) {
-                ImageUtils.decodeScaledBitmap(context, ev.imageRef, 1024)
+                ImageUtils.decodeScaledBitmap(context, ev.imageRef, 720)
+            }
+        }
+        val smallLargeIcon: Bitmap? = bigPicture?.let { pic ->
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val longest = maxOf(pic.width, pic.height)
+                    if (longest > 192) {
+                        val scale = 192f / longest.toFloat()
+                        Bitmap.createScaledBitmap(
+                            pic,
+                            (pic.width * scale).toInt().coerceAtLeast(1),
+                            (pic.height * scale).toInt().coerceAtLeast(1),
+                            true
+                        )
+                    } else {
+                        pic
+                    }
+                }.getOrNull()
             }
         }
 
@@ -81,48 +131,74 @@ class LocalNotificationPublisher(private val context: Context) {
         }
         val viewPendingIntent = PendingIntent.getActivity(
             context,
-            bundle.notificationId,
+            safeNotifId,
             viewIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val summaryTitle = "${bundle.appName} · ${events.size} alerts folded"
+        val summaryTitle = if (events.size >= 2) {
+            "${bundle.appName} · ${events.size} alerts folded"
+        } else {
+            best?.cameraZone?.ifBlank { bundle.title } ?: bundle.title
+        }
         val routeText = if (item.routePath.isNotBlank()) item.routePath else bundle.title
-
-        val builder = NotificationCompat.Builder(context, CHANNEL_BUNDLED_ALERTS)
-            .setSmallIcon(R.drawable.ic_stat_alertfold)
-            .setColor(ContextCompat.getColor(context, R.color.notification_accent))
-            .setContentTitle(summaryTitle)
-            .setContentText("$routeText — ${bundle.movementSummary}")
-            .setSubText(best?.let { "Best: ${it.cameraZone}" } ?: bundle.appName)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(viewPendingIntent)
-            .addAction(
-                0,
-                context.getString(R.string.notif_action_view_timeline),
-                viewPendingIntent
-            )
-
-        // Add direct "Open App" action only if target package is installed and resolvable
-        val targetLaunchIntent = context.packageManager.getLaunchIntentForPackage(bundle.packageName)
-        if (targetLaunchIntent != null) {
-            val openAppPendingIntent = PendingIntent.getActivity(
-                context,
-                bundle.notificationId + 1,
-                targetLaunchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                0,
-                context.getString(R.string.notif_action_open_app),
-                openAppPendingIntent
-            )
+        val summaryBody = if (bundle.movementSummary.isNotBlank()) {
+            "$routeText — ${bundle.movementSummary}"
+        } else {
+            routeText
         }
 
-        if (bigPicture != null) {
-            builder
-                .setLargeIcon(bigPicture)
+        fun baseBuilder(): NotificationCompat.Builder {
+            val builder = NotificationCompat.Builder(context, CHANNEL_BUNDLED_ALERTS)
+                .setSmallIcon(R.drawable.ic_stat_alertfold)
+                .setColor(ContextCompat.getColor(context, R.color.notification_accent))
+                .setContentTitle(summaryTitle)
+                .setContentText(summaryBody)
+                .setSubText(best?.let { "Best: ${it.cameraZone}" } ?: bundle.appName)
+                .setWhen(bundle.updatedAtMillis)
+                .setShowWhen(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setContentIntent(viewPendingIntent)
+                .addAction(
+                    0,
+                    context.getString(R.string.notif_action_view_timeline),
+                    viewPendingIntent
+                )
+
+            val targetLaunchIntent = context.packageManager.getLaunchIntentForPackage(bundle.packageName)
+            if (targetLaunchIntent != null) {
+                val openAppReqCode = ((safeNotifId xor 0x3A5F) and 0x7FFFFFFF).coerceAtLeast(1)
+                val openAppPendingIntent = PendingIntent.getActivity(
+                    context,
+                    openAppReqCode,
+                    targetLaunchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(
+                    0,
+                    context.getString(R.string.notif_action_open_app),
+                    openAppPendingIntent
+                )
+            }
+            return builder
+        }
+
+        val inboxFallbackBuilder = baseBuilder().apply {
+            val inbox = NotificationCompat.InboxStyle()
+                .setBigContentTitle(summaryTitle)
+                .setSummaryText(routeText)
+            events.forEach { ev ->
+                inbox.addLine("${ev.cameraZone}: ${ev.caption}")
+            }
+            setStyle(inbox)
+        }
+
+        val primaryBuilder = if (bigPicture != null) {
+            baseBuilder()
+                .setLargeIcon(smallLargeIcon)
                 .setStyle(
                     NotificationCompat.BigPictureStyle()
                         .bigPicture(bigPicture)
@@ -131,28 +207,32 @@ class LocalNotificationPublisher(private val context: Context) {
                         .setSummaryText("${bundle.selectionRationale}\n${bundle.movementSummary}")
                 )
         } else {
-            val inbox = NotificationCompat.InboxStyle()
-                .setBigContentTitle(summaryTitle)
-                .setSummaryText(routeText)
-            events.forEach { ev ->
-                inbox.addLine("${ev.cameraZone}: ${ev.caption}")
-            }
-            builder.setStyle(inbox)
+            inboxFallbackBuilder
         }
 
+        val manager = NotificationManagerCompat.from(context)
         return try {
-            NotificationManagerCompat.from(context).notify(bundle.notificationId, builder.build())
+            manager.notify(safeNotifId, primaryBuilder.build())
+            Log.i(TAG, "Posted summary notification id=$safeNotifId events=${events.size} hasPic=${bigPicture != null}")
             true
-        } catch (e: SecurityException) {
-            Log.e(TAG, "Missing notification permission when posting", e)
-            false
+        } catch (e: Exception) {
+            Log.w(TAG, "Primary notification failed (hasPic=${bigPicture != null}); retrying text-only InboxStyle", e)
+            try {
+                manager.notify(safeNotifId, inboxFallbackBuilder.build())
+                Log.i(TAG, "Posted fallback InboxStyle notification id=$safeNotifId events=${events.size}")
+                true
+            } catch (fallbackErr: Exception) {
+                Log.e(TAG, "Failed posting notification id=$safeNotifId", fallbackErr)
+                false
+            }
         }
     }
 
     fun cancelBundleNotification(notificationId: Int) {
         if (notificationId == 0) return
+        val safeNotifId = (notificationId and 0x7FFFFFFF).coerceAtLeast(1000)
         runCatching {
-            NotificationManagerCompat.from(context).cancel(notificationId)
+            NotificationManagerCompat.from(context).cancel(safeNotifId)
         }
     }
 

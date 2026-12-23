@@ -47,19 +47,18 @@ object ImageUtils {
             } ?: return null
 
             val longest = maxOf(raw.width, raw.height)
-            if (longest > maxEdgePx) {
+            val scaled = if (longest > maxEdgePx) {
                 val scale = maxEdgePx.toFloat() / longest.toFloat()
-                val scaled = Bitmap.createScaledBitmap(
+                Bitmap.createScaledBitmap(
                     raw,
                     (raw.width * scale).toInt().coerceAtLeast(1),
                     (raw.height * scale).toInt().coerceAtLeast(1),
                     true
-                )
-                if (scaled !== raw) raw.recycle()
-                scaled
+                ).also { if (it !== raw) raw.recycle() }
             } else {
                 raw
             }
+            ensureSoftwareBitmap(scaled)
         } catch (e: Exception) {
             Log.e(TAG, "Failed decoding imageRef=$imageRef", e)
             null
@@ -81,29 +80,43 @@ object ImageUtils {
     fun savePrivateThumbnail(context: Context, bitmap: Bitmap, maxEdgePx: Int = 1024): String? {
         return try {
             val dir = java.io.File(context.filesDir, "captured_thumbs").apply { mkdirs() }
-            val longest = maxOf(bitmap.width, bitmap.height)
+            val softwareSource = ensureSoftwareBitmap(bitmap)
+            val longest = maxOf(softwareSource.width, softwareSource.height)
             val toSave = if (longest > maxEdgePx) {
                 val scale = maxEdgePx.toFloat() / longest.toFloat()
                 Bitmap.createScaledBitmap(
-                    bitmap,
-                    (bitmap.width * scale).toInt().coerceAtLeast(1),
-                    (bitmap.height * scale).toInt().coerceAtLeast(1),
+                    softwareSource,
+                    (softwareSource.width * scale).toInt().coerceAtLeast(1),
+                    (softwareSource.height * scale).toInt().coerceAtLeast(1),
                     true
                 )
             } else {
-                bitmap
+                softwareSource
             }
             val file = java.io.File(dir, "thumb_${java.util.UUID.randomUUID().toString().take(12)}.jpg")
             java.io.FileOutputStream(file).use { out ->
                 toSave.compress(Bitmap.CompressFormat.JPEG, 85, out)
             }
-            if (toSave !== bitmap) {
+            if (toSave !== softwareSource && toSave !== bitmap) {
                 toSave.recycle()
+            }
+            if (softwareSource !== bitmap) {
+                softwareSource.recycle()
             }
             Uri.fromFile(file).toString()
         } catch (e: Exception) {
             Log.e(TAG, "Failed saving private thumbnail", e)
             null
+        }
+    }
+
+    private fun ensureSoftwareBitmap(bitmap: Bitmap): Bitmap {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+            bitmap.config == Bitmap.Config.HARDWARE
+        ) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: bitmap
+        } else {
+            bitmap
         }
     }
 

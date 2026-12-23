@@ -106,6 +106,10 @@ interface AlertBundleDao {
     @Query("SELECT * FROM alert_bundles WHERE ruleId = :ruleId AND status = 'COLLECTING' AND windowEndsAtMillis > :nowMillis ORDER BY updatedAtMillis DESC LIMIT 1")
     suspend fun findOpenCollectingBundle(ruleId: String, nowMillis: Long): AlertBundleEntity?
 
+    @Transaction
+    @Query("SELECT * FROM alert_bundles WHERE status = 'COLLECTING' ORDER BY windowEndsAtMillis ASC")
+    suspend fun getCollectingBundlesSnapshot(): List<BundleWithEvents>
+
     @Query("SELECT COUNT(*) FROM alert_bundles")
     suspend fun countAllBundles(): Int
 
