@@ -9,8 +9,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
+import android.text.format.DateFormat
 import android.util.Log
-import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -20,59 +20,21 @@ import com.example.R
 import com.example.data.BundleWithEvents
 import com.example.data.CameraEventEntity
 import com.example.data.ImageUtils
-import android.text.format.DateFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 
 private const val TAG = "LocalNotifPublisher"
 const val CHANNEL_BUNDLED_ALERTS = "bundled_camera_alerts"
 const val EXTRA_BUNDLE_ID = "extra_bundle_id"
 
-private const val MAX_EXPANDED_ROWS = 4
-private const val ROW_THUMB_MAX_PX = 144
+private const val ROW_THUMB_MAX_PX = 192
 private const val COVER_THUMB_MAX_PX = 400
+private const val GROUP_KEY_PREFIX = "eufyalert_bundle_"
 
 class LocalNotificationPublisher(private val context: Context) {
-
-    private data class RowViewIds(
-        val containerId: Int,
-        val thumbId: Int,
-        val titleId: Int,
-        val captionId: Int,
-        val timeId: Int
-    )
-
-    private val expandedRowIds = listOf(
-        RowViewIds(
-            R.id.notif_row_0,
-            R.id.notif_row_0_thumb,
-            R.id.notif_row_0_title,
-            R.id.notif_row_0_caption,
-            R.id.notif_row_0_time
-        ),
-        RowViewIds(
-            R.id.notif_row_1,
-            R.id.notif_row_1_thumb,
-            R.id.notif_row_1_title,
-            R.id.notif_row_1_caption,
-            R.id.notif_row_1_time
-        ),
-        RowViewIds(
-            R.id.notif_row_2,
-            R.id.notif_row_2_thumb,
-            R.id.notif_row_2_title,
-            R.id.notif_row_2_caption,
-            R.id.notif_row_2_time
-        ),
-        RowViewIds(
-            R.id.notif_row_3,
-            R.id.notif_row_3_thumb,
-            R.id.notif_row_3_title,
-            R.id.notif_row_3_caption,
-            R.id.notif_row_3_time
-        )
-    )
 
     init {
         createChannelIfNeeded()
@@ -135,6 +97,14 @@ class LocalNotificationPublisher(private val context: Context) {
         return null
     }
 
+    /**
+     * Posts a native collapsible Android notification group:
+     * - The group summary stays collapsed by default in the shade (even as the #1 topmost
+     *   notification on Pixel 9 Pro), showing the large 112x72dp winning priority thumbnail,
+     *   title, route, and received timestamp.
+     * - When the user taps Android's native expand arrow, all individual child events appear
+     *   underneath with their own thumbnails, captions, times, and direct copied Eufy clip actions.
+     */
     suspend fun publishBundleNotification(
         item: BundleWithEvents,
         silentUpdate: Boolean = false
@@ -150,7 +120,8 @@ class LocalNotificationPublisher(private val context: Context) {
         val bundle = item.bundle
         val events = item.sortedEvents
         val best = item.bestEvent
-        val safeNotifId = (bundle.notificationId and 0x7FFFFFFF).coerceAtLeast(1000)
+        val safeSummaryId = (bundle.notificationId and 0x7FFFFFFF).coerceAtLeast(1000)
+        val groupKey = "$GROUP_KEY_PREFIX${bundle.id}"
 
         val viewTimelineIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -158,7 +129,7 @@ class LocalNotificationPublisher(private val context: Context) {
         }
         val fallbackBundlePendingIntent = PendingIntent.getActivity(
             context,
-            safeNotifId,
+            safeSummaryId,
             viewTimelineIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -174,36 +145,17 @@ class LocalNotificationPublisher(private val context: Context) {
             best?.cameraZone?.ifBlank { bundle.title } ?: bundle.title
         }
         val routeText = if (item.routePath.isNotBlank()) item.routePath else bundle.title
-        val winnerSubtitle = best?.let {
-            val rankPrefix = if (it.priorityRank > 0) "#${it.priorityRank} " else ""
-            "$rankPrefix${it.cameraZone} · Tap header or event to open"
-        } ?: routeText
+        val timeFmt = DateFormat.getTimeFormat(context)
+        val receivedAtMillis = events.lastOrNull()?.capturedAtMillis ?: bundle.updatedAtMillis
+        val receivedTimeText = timeFmt.format(Date(receivedAtMillis))
 
-        // Pre-decode small crisp thumbnails for the cover + up to 4 expanded rows.
         val coverThumb: Bitmap? = best?.takeIf { it.imageRef.isNotBlank() }?.let { ev ->
             withContext(Dispatchers.IO) {
                 ImageUtils.decodeScaledBitmap(context, ev.imageRef, COVER_THUMB_MAX_PX)
             }
         }
 
-        val hasOverflow = events.size > MAX_EXPANDED_ROWS
-        val maxVisibleRows = if (hasOverflow) MAX_EXPANDED_ROWS - 1 else MAX_EXPANDED_ROWS
-        val visibleEvents = selectVisibleEvents(events, best, maxVisibleRows)
-        val overflowCount = (events.size - visibleEvents.size).coerceAtLeast(0)
-
-        val rowThumbs = withContext(Dispatchers.IO) {
-            visibleEvents.associate { ev ->
-                ev.id to if (ev.imageRef.isNotBlank()) {
-                    ImageUtils.decodeScaledBitmap(context, ev.imageRef, ROW_THUMB_MAX_PX)
-                } else null
-            }
-        }
-
-        val timeFmt = DateFormat.getTimeFormat(context)
-        val receivedAtMillis = events.lastOrNull()?.capturedAtMillis ?: bundle.updatedAtMillis
-        val receivedTimeText = timeFmt.format(Date(receivedAtMillis))
-
-        val collapsedViews = RemoteViews(context.packageName, R.layout.notif_bundle_collapsed).apply {
+        val summaryCardViews = RemoteViews(context.packageName, R.layout.notif_bundle_collapsed).apply {
             setTextViewText(R.id.notif_title, summaryTitle)
             setTextViewText(R.id.notif_subtitle, routeText)
             setTextViewText(R.id.notif_time, receivedTimeText)
@@ -215,90 +167,121 @@ class LocalNotificationPublisher(private val context: Context) {
             setOnClickPendingIntent(R.id.notif_header, winnerPendingIntent)
         }
 
-        val expandedViews = RemoteViews(context.packageName, R.layout.notif_bundle_expanded).apply {
-            setTextViewText(R.id.notif_title, summaryTitle)
-            setTextViewText(R.id.notif_subtitle, winnerSubtitle)
-            setTextViewText(R.id.notif_time, receivedTimeText)
-            if (coverThumb != null) {
-                setImageViewBitmap(R.id.notif_cover_thumb, coverThumb)
-            } else {
-                setImageViewResource(R.id.notif_cover_thumb, R.drawable.ic_stat_alertfold)
-            }
-            setOnClickPendingIntent(R.id.notif_header, winnerPendingIntent)
+        // Put winning priority event first, followed by others in priority/chronological order.
+        val orderedEvents: List<CameraEventEntity> = if (best != null) {
+            listOf(best) + events.filterNot { it.id == best.id }
+                .sortedWith(
+                    compareBy<CameraEventEntity> { if (it.priorityRank > 0) it.priorityRank else Int.MAX_VALUE }
+                        .thenByDescending { it.capturedAtMillis }
+                )
+        } else {
+            events
+        }
 
-            expandedRowIds.forEachIndexed { idx, rowIds ->
-                val ev = visibleEvents.getOrNull(idx)
-                if (ev == null) {
-                    setViewVisibility(rowIds.containerId, View.GONE)
-                } else {
-                    setViewVisibility(rowIds.containerId, View.VISIBLE)
-                    val isWinner = ev.id == best?.id
+        val manager = NotificationManagerCompat.from(context)
+
+        // Post individual child notifications when 2+ events exist so Android's native group arrow
+        // starts COLLAPSED on the big-thumbnail summary card and expands to reveal ALL events.
+        val postedChildIds = mutableSetOf<Int>()
+        if (orderedEvents.size >= 2) {
+            val rowThumbs = withContext(Dispatchers.IO) {
+                orderedEvents.associate { ev ->
+                    ev.id to if (ev.imageRef.isNotBlank()) {
+                        ImageUtils.decodeScaledBitmap(context, ev.imageRef, ROW_THUMB_MAX_PX)
+                    } else null
+                }
+            }
+
+            orderedEvents.forEachIndexed { index, ev ->
+                val childId = childNotificationId(bundle.id, ev.id, safeSummaryId)
+                postedChildIds.add(childId)
+                val isWinner = ev.id == best?.id
+                val rankPrefix = if (ev.priorityRank > 0) "#${ev.priorityRank} · " else ""
+                val evTitle = "$rankPrefix${ev.cameraZone}"
+                val evCaption = ev.caption.ifBlank { "Tap to open event" }
+                val evTime = timeFmt.format(Date(ev.capturedAtMillis))
+                val rowIntent = EventActionVault.getPendingIntent(ev.id, ev.sourceKey)
+                    ?: fallbackBundlePendingIntent
+
+                val childViews = RemoteViews(context.packageName, R.layout.notif_bundle_event_row).apply {
                     setInt(
-                        rowIds.containerId,
+                        R.id.notif_event_row_root,
                         "setBackgroundResource",
                         if (isWinner) R.drawable.bg_notif_row_winner else R.drawable.bg_notif_row
                     )
                     val thumb = rowThumbs[ev.id]
                     if (thumb != null) {
-                        setImageViewBitmap(rowIds.thumbId, thumb)
+                        setImageViewBitmap(R.id.notif_event_thumb, thumb)
                     } else {
-                        setImageViewResource(rowIds.thumbId, R.drawable.ic_stat_alertfold)
+                        setImageViewResource(R.id.notif_event_thumb, R.drawable.ic_stat_alertfold)
                     }
-                    val rankPrefix = if (ev.priorityRank > 0) "#${ev.priorityRank} · " else ""
-                    setTextViewText(rowIds.titleId, "$rankPrefix${ev.cameraZone}")
-                    setTextViewText(
-                        rowIds.captionId,
-                        ev.caption.ifBlank { "Tap to open event" }
-                    )
-                    setTextViewText(rowIds.timeId, timeFmt.format(Date(ev.capturedAtMillis)))
-
-                    // Direct copied Eufy PendingIntent per row; falls back to EufyAlert timeline.
-                    val rowIntent = EventActionVault.getPendingIntent(ev.id, ev.sourceKey)
-                        ?: fallbackBundlePendingIntent
-                    setOnClickPendingIntent(rowIds.containerId, rowIntent)
+                    setTextViewText(R.id.notif_event_title, evTitle)
+                    setTextViewText(R.id.notif_event_caption, evCaption)
+                    setTextViewText(R.id.notif_event_time, evTime)
+                    setOnClickPendingIntent(R.id.notif_event_row_root, rowIntent)
                 }
-            }
 
-            if (overflowCount > 0) {
-                setViewVisibility(R.id.notif_overflow_row, View.VISIBLE)
-                val plural = if (overflowCount == 1) "event" else "events"
-                setTextViewText(
-                    R.id.notif_overflow_row,
-                    "+$overflowCount more $plural · View full timeline in EufyAlert"
-                )
-                setOnClickPendingIntent(R.id.notif_overflow_row, fallbackBundlePendingIntent)
-            } else {
-                setViewVisibility(R.id.notif_overflow_row, View.GONE)
+                val childBuilder = NotificationCompat.Builder(context, CHANNEL_BUNDLED_ALERTS)
+                    .setSmallIcon(R.drawable.ic_stat_alertfold)
+                    .setColor(ContextCompat.getColor(context, R.color.notification_accent))
+                    .setContentTitle(evTitle)
+                    .setContentText(evCaption)
+                    .setWhen(ev.capturedAtMillis)
+                    .setShowWhen(true)
+                    .setGroup(groupKey)
+                    .setGroupSummary(false)
+                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+                    .setSortKey(String.format(Locale.US, "%04d", index))
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setOnlyAlertOnce(true)
+                    .setSilent(true)
+                    .setCategory(NotificationCompat.CATEGORY_EVENT)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setAutoCancel(false)
+                    .setContentIntent(rowIntent)
+                    .setCustomContentView(childViews)
+                    .setCustomBigContentView(childViews)
+
+                runCatching {
+                    manager.notify(childId, childBuilder.build())
+                }.onFailure { err ->
+                    Log.w(TAG, "Custom child row failed for event=${ev.id}; posting standard row", err)
+                    val fallbackChild = NotificationCompat.Builder(context, CHANNEL_BUNDLED_ALERTS)
+                        .setSmallIcon(R.drawable.ic_stat_alertfold)
+                        .setColor(ContextCompat.getColor(context, R.color.notification_accent))
+                        .setContentTitle(evTitle)
+                        .setContentText(evCaption)
+                        .setLargeIcon(rowThumbs[ev.id])
+                        .setWhen(ev.capturedAtMillis)
+                        .setShowWhen(true)
+                        .setGroup(groupKey)
+                        .setGroupSummary(false)
+                        .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+                        .setSortKey(String.format(Locale.US, "%04d", index))
+                        .setSilent(true)
+                        .setOnlyAlertOnce(true)
+                        .setAutoCancel(false)
+                        .setContentIntent(rowIntent)
+                    runCatching { manager.notify(childId, fallbackChild.build()) }
+                }
             }
         }
 
-        val customBuilder = NotificationCompat.Builder(context, CHANNEL_BUNDLED_ALERTS)
+        // Remove any stale children previously posted for this bundle group.
+        cancelStaleGroupNotifications(groupKey, keepIds = postedChildIds + safeSummaryId)
+
+        // Post the summary card LAST using collapsedViews for both content & bigContent so Android
+        // ALWAYS renders the big 112x72dp thumbnail card collapsed until the native group arrow is tapped.
+        val summaryBuilder = NotificationCompat.Builder(context, CHANNEL_BUNDLED_ALERTS)
             .setSmallIcon(R.drawable.ic_stat_alertfold)
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))
             .setContentTitle(summaryTitle)
             .setContentText(routeText)
             .setWhen(receivedAtMillis)
             .setShowWhen(true)
-            .setPriority(
-                if (silentUpdate) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_HIGH
-            )
-            .setOnlyAlertOnce(true)
-            .setSilent(silentUpdate)
-            .setCategory(NotificationCompat.CATEGORY_EVENT)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setAutoCancel(false) // Keep bundle visible when user taps an event
-            .setContentIntent(winnerPendingIntent)
-            .setCustomContentView(collapsedViews)
-            .setCustomBigContentView(expandedViews)
-            .setCustomHeadsUpContentView(collapsedViews)
-
-        val inboxFallbackBuilder = NotificationCompat.Builder(context, CHANNEL_BUNDLED_ALERTS)
-            .setSmallIcon(R.drawable.ic_stat_alertfold)
-            .setColor(ContextCompat.getColor(context, R.color.notification_accent))
-            .setContentTitle(summaryTitle)
-            .setContentText(routeText)
-            .setWhen(bundle.updatedAtMillis)
-            .setShowWhen(true)
+            .setGroup(groupKey)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
             .setPriority(
                 if (silentUpdate) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_HIGH
             )
@@ -308,72 +291,64 @@ class LocalNotificationPublisher(private val context: Context) {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(false)
             .setContentIntent(winnerPendingIntent)
-            .setStyle(
-                NotificationCompat.InboxStyle()
-                    .setBigContentTitle(summaryTitle)
-                    .setSummaryText(routeText)
-                    .also { inbox ->
-                        events.forEach { ev ->
-                            inbox.addLine("${ev.cameraZone}: ${ev.caption}")
-                        }
-                    }
-            )
-            .addAction(
-                0,
-                context.getString(R.string.notif_action_view_timeline),
-                fallbackBundlePendingIntent
-            )
+            .setCustomContentView(summaryCardViews)
+            .setCustomBigContentView(summaryCardViews)
+            .setCustomHeadsUpContentView(summaryCardViews)
 
-        val manager = NotificationManagerCompat.from(context)
+        val fallbackSummaryBuilder = NotificationCompat.Builder(context, CHANNEL_BUNDLED_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_alertfold)
+            .setColor(ContextCompat.getColor(context, R.color.notification_accent))
+            .setContentTitle(summaryTitle)
+            .setContentText(routeText)
+            .setLargeIcon(coverThumb)
+            .setWhen(receivedAtMillis)
+            .setShowWhen(true)
+            .setGroup(groupKey)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+            .setPriority(
+                if (silentUpdate) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_HIGH
+            )
+            .setOnlyAlertOnce(true)
+            .setSilent(silentUpdate)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(false)
+            .setContentIntent(winnerPendingIntent)
+
         return try {
-            manager.notify(safeNotifId, customBuilder.build())
+            manager.notify(safeSummaryId, summaryBuilder.build())
             Log.i(
                 TAG,
-                "Posted custom notification id=$safeNotifId events=${events.size} expanded=${bundle.isShadeExpanded} silent=$silentUpdate"
+                "Posted collapsed group summary id=$safeSummaryId children=${postedChildIds.size} silent=$silentUpdate"
             )
             true
         } catch (e: Exception) {
-            Log.w(TAG, "Custom RemoteViews notification failed; retrying InboxStyle fallback", e)
+            Log.w(TAG, "Custom summary failed; retrying standard summary fallback", e)
             try {
-                manager.notify(safeNotifId, inboxFallbackBuilder.build())
+                manager.notify(safeSummaryId, fallbackSummaryBuilder.build())
                 true
             } catch (fallbackErr: Exception) {
-                Log.e(TAG, "Failed posting notification id=$safeNotifId", fallbackErr)
+                Log.e(TAG, "Failed posting summary notification id=$safeSummaryId", fallbackErr)
                 false
             }
         }
     }
 
-    /**
-     * Picks up to [limit] events for the shade card, ensuring the winning priority event
-     * is always included and displayed first, followed by the highest-priority / newest others.
-     */
-    private fun selectVisibleEvents(
-        events: List<CameraEventEntity>,
-        best: CameraEventEntity?,
-        limit: Int
-    ): List<CameraEventEntity> {
-        if (events.size <= limit) {
-            // Put winner first so the eye immediately matches the cover thumbnail.
-            return if (best != null) {
-                listOf(best) + events.filterNot { it.id == best.id }
-            } else {
-                events
+    private fun childNotificationId(bundleId: String, eventId: String, summaryId: Int): Int {
+        val raw = (abs("${bundleId}_$eventId".hashCode() and 0x7FFFFFFF)).coerceAtLeast(1000)
+        return if (raw == summaryId) raw + 1 else raw
+    }
+
+    private fun cancelStaleGroupNotifications(groupKey: String, keepIds: Set<Int>) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val systemManager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching {
+            systemManager.activeNotifications.forEach { sbn ->
+                if (sbn.notification.group == groupKey && sbn.id !in keepIds) {
+                    systemManager.cancel(sbn.tag, sbn.id)
+                }
             }
-        }
-        val others = if (best != null) {
-            events.filterNot { it.id == best.id }
-        } else {
-            events
-        }
-        val prioritizedOthers = others.sortedWith(
-            compareBy<CameraEventEntity> { if (it.priorityRank > 0) it.priorityRank else Int.MAX_VALUE }
-                .thenByDescending { it.capturedAtMillis }
-        )
-        return if (best != null) {
-            (listOf(best) + prioritizedOthers).take(limit)
-        } else {
-            prioritizedOthers.take(limit)
         }
     }
 
@@ -381,6 +356,20 @@ class LocalNotificationPublisher(private val context: Context) {
         if (notificationId == 0) return
         val safeNotifId = (notificationId and 0x7FFFFFFF).coerceAtLeast(1000)
         runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val systemManager = context.getSystemService(NotificationManager::class.java)
+                val groupKey = systemManager?.activeNotifications
+                    ?.firstOrNull { it.id == safeNotifId }
+                    ?.notification?.group
+                if (groupKey != null && groupKey.startsWith(GROUP_KEY_PREFIX)) {
+                    systemManager.activeNotifications.forEach { sbn ->
+                        if (sbn.notification.group == groupKey) {
+                            systemManager.cancel(sbn.tag, sbn.id)
+                        }
+                    }
+                    return@runCatching
+                }
+            }
             NotificationManagerCompat.from(context).cancel(safeNotifId)
         }
     }
