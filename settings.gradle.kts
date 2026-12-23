@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "AlertFold"
+rootProject.name = "EufyAlert"
 
 include(":app")

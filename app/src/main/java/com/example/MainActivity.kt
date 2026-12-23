@@ -5,8 +5,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -112,8 +114,22 @@ fun AlertFoldApp(viewModel: MainViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val restorePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.restoreDevicesFromUri(uri)
+        }
+    }
+
     BackHandler(enabled = state.currentTab != AppTab.BUNDLES) {
         viewModel.selectTab(AppTab.BUNDLES)
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.restorePickerEvents.collectLatest {
+            restorePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -274,6 +290,8 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                             onMoveCameraTitle = viewModel::moveCameraTitle,
                             onDeleteCameraTitle = viewModel::deleteCameraTitle,
                             onResetCameraTitles = viewModel::resetDefaultCameraTitles,
+                            onBackupDevices = viewModel::backupDevicesToDocuments,
+                            onRestoreDevices = viewModel::restoreDevicesFromDocuments,
                             modifier = contentModifier
                         )
                         AppTab.SETTINGS -> SettingsScreen(
@@ -293,6 +311,8 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                             onSelectDefaultWindow = viewModel::setDefaultWindowSeconds,
                             onSendShadePreview = viewModel::sendShadePreviewNotification,
                             onEditCameraOrder = { viewModel.selectTab(AppTab.RULES) },
+                            onBackupDevices = viewModel::backupDevicesToDocuments,
+                            onRestoreDevices = viewModel::restoreDevicesFromDocuments,
                             onClearDismissed = viewModel::clearDismissedHistory,
                             modifier = contentModifier
                         )

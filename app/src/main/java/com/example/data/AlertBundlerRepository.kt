@@ -36,7 +36,7 @@ class AlertBundlerRepository(
             appName = "Eufy Security",
             packageName = "com.oceanwing.battery.cam",
             iconKey = AppIconKey.EUFY,
-            accentHex = 0xFFF5A623,
+            accentHex = 0xFF14C8F8,
             enabled = true,
             windowSeconds = 60,
             minEventsToBundle = 2,
@@ -118,6 +118,13 @@ class AlertBundlerRepository(
     suspend fun resetDefaultCameraTitles() {
         priorityDao.clearAll()
         priorityDao.upsertPriorities(CameraPriorityMatcher.defaultEntities())
+        rerankAllActiveBundles()
+    }
+
+    suspend fun replaceAllCameraTitles(devices: List<CameraPriorityEntity>) {
+        val normalized = devices.mapIndexed { index, item -> item.copy(sortOrder = index) }
+        priorityDao.clearAll()
+        priorityDao.upsertPriorities(normalized)
         rerankAllActiveBundles()
     }
 

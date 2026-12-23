@@ -1,6 +1,6 @@
 {
-  "name": "AlertFold",
-  "description": "Smart camera alert bundler that groups motion bursts into one expandable timeline using your custom camera title priority order.",
+  "name": "EufyAlert",
+  "description": "Smart security alert bundler that listens to enabled apps, picks the highest-priority device thumbnail, and backs up your device order to Documents/EufyAlert.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

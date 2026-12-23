@@ -996,7 +996,7 @@ private fun FreshSetupCard(
                 subtitle = if (hasNotificationPermission) {
                     "Ready to post folded summaries"
                 } else {
-                    "Allow AlertFold to post summary alerts"
+                    "Allow EufyAlert to post summary alerts"
                 },
                 isComplete = hasNotificationPermission,
                 actionLabel = if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "Allow" else null,
@@ -1015,7 +1015,7 @@ private fun FreshSetupCard(
                 subtitle = if (hasNotificationAccess) {
                     "Listening for enabled apps & dismissing originals"
                 } else {
-                    "Grant access so AlertFold can read & dismiss Eufy alerts"
+                    "Grant access so EufyAlert can read & dismiss Eufy alerts"
                 },
                 isComplete = hasNotificationAccess,
                 actionLabel = if (hasNotificationAccess) "Manage" else "Allow",

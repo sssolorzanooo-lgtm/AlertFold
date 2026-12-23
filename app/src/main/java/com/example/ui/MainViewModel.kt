@@ -7,11 +7,14 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AlertBundlerRepository
 import com.example.data.AlertFoldDatabase
 import com.example.data.AppRuleEntity
+import com.example.data.BackupResult
 import com.example.data.BundleStatus
 import com.example.data.BundleWithEvents
 import com.example.data.CameraEventEntity
 import com.example.data.CameraPriorityEntity
+import com.example.data.DeviceBackupManager
 import com.example.data.ImageUtils
+import com.example.data.RestoreResult
 import com.example.data.UserPreferences
 import com.example.data.UserPreferencesRepository
 import com.example.notifications.LocalNotificationPublisher
@@ -84,6 +87,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _toasts = MutableSharedFlow<UiToast>(extraBufferCapacity = 8)
     val toasts: SharedFlow<UiToast> = _toasts.asSharedFlow()
+
+    private val _restorePickerEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val restorePickerEvents: SharedFlow<Unit> = _restorePickerEvents.asSharedFlow()
 
     val uiState: StateFlow<MainUiState> = combine(
         combine(
@@ -205,7 +211,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val opened = notificationPublisher.tryOpenSourceApp(packageName)
         if (!opened) {
             _toasts.tryEmit(
-                UiToast.Info("$appName isn't installed on this device — showing event inside AlertFold.")
+                UiToast.Info("$appName isn't installed on this device — showing event inside EufyAlert.")
             )
         }
     }
@@ -287,11 +293,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun backupDevicesToDocuments() {
+        viewModelScope.launch {
+            val devices = uiState.value.cameraPriorities.sortedBy { it.sortOrder }
+            when (val result = DeviceBackupManager.backupDevices(getApplication(), devices)) {
+                is BackupResult.Success -> {
+                    _toasts.tryEmit(
+                        UiToast.Info("Backed up ${result.count} devices to ${result.location}.")
+                    )
+                }
+                is BackupResult.Error -> {
+                    _toasts.tryEmit(UiToast.Info("Backup failed: ${result.message}"))
+                }
+            }
+        }
+    }
+
+    fun restoreDevicesFromDocuments() {
+        viewModelScope.launch {
+            when (val result = DeviceBackupManager.restoreFromDocumentsFolder(getApplication())) {
+                is RestoreResult.Success -> {
+                    repository.replaceAllCameraTitles(result.devices)
+                    _toasts.tryEmit(
+                        UiToast.Info("Restored ${result.devices.size} devices from ${result.location}.")
+                    )
+                }
+                RestoreResult.NeedsPicker -> {
+                    _toasts.tryEmit(
+                        UiToast.Info("Select your backup file in Documents/EufyAlert.")
+                    )
+                    _restorePickerEvents.tryEmit(Unit)
+                }
+                is RestoreResult.Error -> {
+                    _toasts.tryEmit(UiToast.Info("Restore failed: ${result.message}"))
+                }
+            }
+        }
+    }
+
+    fun restoreDevicesFromUri(uri: Uri) {
+        viewModelScope.launch {
+            when (val result = DeviceBackupManager.restoreFromUri(getApplication(), uri)) {
+                is RestoreResult.Success -> {
+                    repository.replaceAllCameraTitles(result.devices)
+                    _toasts.tryEmit(
+                        UiToast.Info("Restored ${result.devices.size} devices from ${result.location}.")
+                    )
+                }
+                is RestoreResult.Error -> {
+                    _toasts.tryEmit(UiToast.Info("Restore failed: ${result.message}"))
+                }
+                RestoreResult.NeedsPicker -> Unit
+            }
+        }
+    }
+
     // --- Custom Burst ---
 
     fun runCustomPhotoBurst(items: List<Pair<Uri, String>>) {
         if (items.size < 2) {
-            _toasts.tryEmit(UiToast.Info("Pick at least 2 photos so AlertFold can pick by device title."))
+            _toasts.tryEmit(UiToast.Info("Pick at least 2 photos so EufyAlert can pick by device title."))
             return
         }
         viewModelScope.launch {

@@ -31,7 +31,9 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,7 +89,7 @@ import com.example.ui.theme.SteelBorder
 import java.util.UUID
 
 private val WINDOW_OPTIONS = listOf(15, 30, 60, 120, 300, 600)
-private val ACCENT_OPTIONS = listOf(0xFFF5A623L, 0xFF60A5FAL, 0xFF34D399L, 0xFFF87171L, 0xFFA78BFAL)
+private val ACCENT_OPTIONS = listOf(0xFF14C8F8L, 0xFF60B5FAL, 0xFF34D399L, 0xFFF87171L, 0xFFA78BFAL)
 
 private enum class RulesSection(val label: String) {
     DEVICE_ORDER("Device Order"),
@@ -106,6 +108,8 @@ fun RulesScreen(
     onMoveCameraTitle: (id: String, moveUp: Boolean) -> Unit,
     onDeleteCameraTitle: (CameraPriorityEntity) -> Unit,
     onResetCameraTitles: () -> Unit,
+    onBackupDevices: () -> Unit,
+    onRestoreDevices: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember { mutableStateOf(RulesSection.DEVICE_ORDER) }
@@ -155,7 +159,7 @@ fun RulesScreen(
                                 appName = "",
                                 packageName = "",
                                 iconKey = AppIconKey.GOOGLE_HOME,
-                                accentHex = 0xFFF5A623L,
+                                accentHex = 0xFF14C8F8L,
                                 enabled = true,
                                 windowSeconds = 60,
                                 minEventsToBundle = 2,
@@ -283,6 +287,61 @@ fun RulesScreen(
                     Text(
                         text = stringResource(R.string.rules_add_camera),
                         style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+
+            item(key = "backup_restore_devices") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = onBackupDevices,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("rules_backup_devices_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Save,
+                                contentDescription = null,
+                                tint = SignalAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Backup",
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onRestoreDevices,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("rules_restore_devices_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.UploadFile,
+                                contentDescription = null,
+                                tint = SignalAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Restore",
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Saves to ${com.example.data.DeviceBackupManager.DISPLAY_PATH}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -502,7 +561,7 @@ private fun AddCameraTitleDialog(
         text = {
             Column {
                 Text(
-                    text = "Enter the device name (camera, door sensor, motion sensor, alarm, etc.) — AlertFold matches it anywhere inside the notification, ignoring capitals or lowercase.",
+                    text = "Enter the device name (camera, door sensor, motion sensor, alarm, etc.) — EufyAlert matches it anywhere inside the notification, ignoring capitals or lowercase.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
