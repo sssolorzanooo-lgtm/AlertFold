@@ -122,6 +122,9 @@ interface AlertBundleDao {
     @Query("UPDATE alert_bundles SET isExpanded = :expanded WHERE id = :bundleId")
     suspend fun setExpanded(bundleId: String, expanded: Boolean)
 
+    @Query("UPDATE alert_bundles SET isShadeExpanded = :expanded WHERE id = :bundleId")
+    suspend fun setShadeExpanded(bundleId: String, expanded: Boolean)
+
     @Query("UPDATE alert_bundles SET status = :status, updatedAtMillis = :updatedAtMillis WHERE id = :bundleId")
     suspend fun setStatus(bundleId: String, status: BundleStatus, updatedAtMillis: Long = System.currentTimeMillis())
 
@@ -148,6 +151,12 @@ interface CameraEventDao {
 
     @Query("SELECT imageRef FROM camera_events")
     suspend fun getAllImageRefs(): List<String>
+
+    @Query("SELECT id FROM camera_events")
+    suspend fun getAllEventIds(): List<String>
+
+    @Query("SELECT sourceKey FROM camera_events WHERE sourceKey != ''")
+    suspend fun getAllSourceKeys(): List<String>
 }
 
 @Database(
@@ -157,7 +166,7 @@ interface CameraEventDao {
         AlertBundleEntity::class,
         CameraEventEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 @TypeConverters(AlertFoldConverters::class)

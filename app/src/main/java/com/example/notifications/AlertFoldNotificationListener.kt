@@ -151,6 +151,7 @@ class AlertFoldNotificationListener : NotificationListenerService() {
                     caption = extracted.caption,
                     searchText = extracted.searchText,
                     bitmap = extracted.bitmap,
+                    contentIntent = extracted.contentIntent,
                     postedAtMillis = statusBarNotif.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
                 )
             } catch (cancelled: CancellationException) {
@@ -180,8 +181,12 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         caption: String,
         searchText: String,
         bitmap: Bitmap?,
+        contentIntent: android.app.PendingIntent?,
         postedAtMillis: Long
     ) {
+        // Save the live main tap action immediately so even follow-up thumbnail updates keep it.
+        EventActionVault.putForSourceKey(sourceKey, contentIntent, sourcePkg)
+
         val savedImageRef = if (bitmap != null) {
             ImageUtils.savePrivateThumbnail(applicationContext, bitmap).orEmpty()
         } else {
@@ -189,7 +194,7 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         }
 
         val updatedBundle = bundleMutex.withLock {
-            repository.recordLiveNotification(
+            val bundle = repository.recordLiveNotification(
                 rule = rule,
                 sourceKey = sourceKey,
                 title = title,
@@ -198,6 +203,17 @@ class AlertFoldNotificationListener : NotificationListenerService() {
                 imageRef = savedImageRef,
                 postedAtMillis = postedAtMillis
             )
+            // Link the copied PendingIntent to the exact Room event ID for replay in shade & app.
+            val savedEvent = repository.findEventBySourceKey(sourceKey)
+            if (savedEvent != null) {
+                EventActionVault.bindToEventId(
+                    eventId = savedEvent.id,
+                    sourceKey = sourceKey,
+                    contentIntent = contentIntent,
+                    packageName = sourcePkg
+                )
+            }
+            bundle
         }
 
         Log.i(
@@ -322,12 +338,14 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         val caption: String,
         val searchText: String,
         val bitmap: Bitmap?,
-        val hasSnapshotImage: Boolean
+        val hasSnapshotImage: Boolean,
+        val contentIntent: android.app.PendingIntent?
     )
 
     private fun extractNotificationSnapshot(sbn: StatusBarNotification): ExtractedSnapshot {
         val notification = sbn.notification
         val extras = notification.extras
+        val contentIntent = notification.contentIntent
 
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -370,7 +388,8 @@ class AlertFoldNotificationListener : NotificationListenerService() {
                 caption = caption,
                 searchText = allTextParts,
                 bitmap = bigPicture,
-                hasSnapshotImage = true
+                hasSnapshotImage = true,
+                contentIntent = contentIntent
             )
         }
 
@@ -382,7 +401,8 @@ class AlertFoldNotificationListener : NotificationListenerService() {
                 caption = caption,
                 searchText = allTextParts,
                 bitmap = messageBitmap,
-                hasSnapshotImage = true
+                hasSnapshotImage = true,
+                contentIntent = contentIntent
             )
         }
 
@@ -396,7 +416,8 @@ class AlertFoldNotificationListener : NotificationListenerService() {
             caption = caption,
             searchText = allTextParts,
             bitmap = largeBitmap,
-            hasSnapshotImage = looksLikeSnapshot
+            hasSnapshotImage = looksLikeSnapshot,
+            contentIntent = contentIntent
         )
     }
 

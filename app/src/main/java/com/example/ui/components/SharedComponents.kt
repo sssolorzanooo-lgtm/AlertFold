@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FormatListNumbered
@@ -35,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -170,6 +172,8 @@ fun FrameInspectorSheet(
     event: CameraEventEntity,
     isBestCover: Boolean,
     isManualCover: Boolean,
+    hasCopiedAction: Boolean,
+    onOpenEvent: () -> Unit,
     onSetAsCover: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -297,7 +301,31 @@ fun FrameInspectorSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            OutlinedButton(
+                onClick = onOpenEvent,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("open_event_from_inspector_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    tint = SignalAmber,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (hasCopiedAction) "Open Event Clip" else "Open Source App",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = SignalAmber
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             Button(
                 onClick = onSetAsCover,

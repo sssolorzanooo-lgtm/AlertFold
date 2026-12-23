@@ -221,6 +221,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _inspectedEvent.value = event
     }
 
+    fun openCapturedEvent(
+        event: CameraEventEntity,
+        fallbackPackageName: String,
+        appName: String
+    ) {
+        val result = com.example.notifications.EventActionVault.launchEventAction(
+            context = getApplication(),
+            eventId = event.id,
+            sourceKey = event.sourceKey,
+            fallbackPackageName = fallbackPackageName
+        )
+        when (result) {
+            com.example.notifications.EventLaunchResult.OPENED_EVENT -> Unit
+            com.example.notifications.EventLaunchResult.FALLBACK_APP_LAUNCHED -> {
+                _toasts.tryEmit(
+                    UiToast.Info("Saved event link expired — opened $appName instead.")
+                )
+            }
+            com.example.notifications.EventLaunchResult.UNAVAILABLE -> {
+                _toasts.tryEmit(
+                    UiToast.Info("Couldn't open $appName — showing event inside EufyAlert.")
+                )
+            }
+        }
+    }
+
     fun closeInspector() {
         _inspectedBundleId.value = null
         _inspectedEvent.value = null
@@ -468,6 +494,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.clearDismissedHistory()
             val remainingRefs = repository.getAllReferencedImageRefs()
             ImageUtils.pruneUnusedThumbnails(getApplication(), remainingRefs)
+            com.example.notifications.EventActionVault.pruneTo(
+                activeEventIds = repository.getAllEventIds(),
+                activeSourceKeys = repository.getAllSourceKeys()
+            )
             _toasts.tryEmit(UiToast.Info("Dismissed bundle history cleared."))
         }
     }

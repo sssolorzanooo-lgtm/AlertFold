@@ -78,6 +78,7 @@ data class AlertBundleEntity(
     val bestEventId: String? = null,
     val isManualCover: Boolean = false,
     val isExpanded: Boolean = false,
+    val isShadeExpanded: Boolean = true,
     val notificationId: Int = 0
 )
 

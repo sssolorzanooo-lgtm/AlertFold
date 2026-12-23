@@ -116,6 +116,7 @@ fun BundlesScreen(
     onOpenApp: (packageName: String, appName: String) -> Unit,
     onReapplyPriority: (bundleId: String) -> Unit,
     onInspectEvent: (bundleId: String, event: CameraEventEntity) -> Unit,
+    onOpenEvent: (event: CameraEventEntity, fallbackPackageName: String, appName: String) -> Unit,
     onGoToRules: () -> Unit,
     onGoToSimulate: () -> Unit,
     modifier: Modifier = Modifier
@@ -214,7 +215,8 @@ fun BundlesScreen(
                             onToggleExpand = { onToggleExpand(item.bundle.id, item.bundle.isExpanded) },
                             onOpenApp = { onOpenApp(item.bundle.packageName, item.bundle.appName) },
                             onReapplyPriority = { onReapplyPriority(item.bundle.id) },
-                            onInspectEvent = { ev -> onInspectEvent(item.bundle.id, ev) }
+                            onInspectEvent = { ev -> onInspectEvent(item.bundle.id, ev) },
+                            onOpenEvent = { ev -> onOpenEvent(ev, item.bundle.packageName, item.bundle.appName) }
                         )
                     }
                 )
@@ -422,7 +424,8 @@ private fun AlertBundleCard(
     onToggleExpand: () -> Unit,
     onOpenApp: () -> Unit,
     onReapplyPriority: () -> Unit,
-    onInspectEvent: (CameraEventEntity) -> Unit
+    onInspectEvent: (CameraEventEntity) -> Unit,
+    onOpenEvent: (CameraEventEntity) -> Unit
 ) {
     val bundle = item.bundle
     val events = item.sortedEvents
@@ -788,7 +791,8 @@ private fun AlertBundleCard(
                                 isManual = bundle.isManualCover && event.id == best?.id,
                                 isFirst = index == 0,
                                 isLast = index == events.lastIndex,
-                                onClick = { onInspectEvent(event) }
+                                onOpenEvent = { onOpenEvent(event) },
+                                onInspectThumbnail = { onInspectEvent(event) }
                             )
                         }
                     }
@@ -805,7 +809,8 @@ private fun TimelineEventRow(
     isManual: Boolean,
     isFirst: Boolean,
     isLast: Boolean,
-    onClick: () -> Unit
+    onOpenEvent: () -> Unit,
+    onInspectThumbnail: () -> Unit
 ) {
     val nodeColor = when {
         isBest && isManual -> SignalAmber
@@ -817,7 +822,7 @@ private fun TimelineEventRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable { onClick() }
+            .clickable { onOpenEvent() }
             .padding(vertical = 6.dp)
             .testTag("timeline_event_${event.id}"),
         verticalAlignment = Alignment.CenterVertically
@@ -858,10 +863,12 @@ private fun TimelineEventRow(
                     color = if (isBest) nodeColor else SteelBorder,
                     shape = RoundedCornerShape(10.dp)
                 )
+                .clickable { onInspectThumbnail() }
+                .testTag("inspect_thumb_${event.id}")
         ) {
             CameraThumbnail(
                 imageRef = event.imageRef,
-                contentDescription = "${event.cameraZone} thumbnail",
+                contentDescription = "Inspect ${event.cameraZone} thumbnail",
                 modifier = Modifier.fillMaxSize()
             )
             if (isBest) {
@@ -896,8 +903,10 @@ private fun TimelineEventRow(
                     style = MaterialTheme.typography.titleSmall,
                     color = if (isBest) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = formatExactTime(event.capturedAtMillis),
                     style = MaterialTheme.typography.labelSmall,
@@ -912,14 +921,34 @@ private fun TimelineEventRow(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(4.dp))
-            PriorityPill(
-                label = if (event.priorityRank > 0) "Priority #${event.priorityRank}" else "Unranked",
-                accent = when {
-                    isBest -> ClearEmerald
-                    event.priorityRank > 0 -> SignalAmber
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                PriorityPill(
+                    label = if (event.priorityRank > 0) "Priority #${event.priorityRank}" else "Unranked",
+                    accent = when {
+                        isBest -> ClearEmerald
+                        event.priorityRank > 0 -> SignalAmber
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Open clip",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SignalAmber
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = "Open ${event.cameraZone} event",
+                        tint = SignalAmber,
+                        modifier = Modifier.size(13.dp)
+                    )
                 }
-            )
+            }
         }
     }
 }

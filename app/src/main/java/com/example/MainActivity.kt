@@ -266,6 +266,7 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                             onOpenApp = viewModel::openSourceApp,
                             onReapplyPriority = viewModel::reapplyPriorityOrder,
                             onInspectEvent = viewModel::inspectEvent,
+                            onOpenEvent = viewModel::openCapturedEvent,
                             onGoToRules = { viewModel.selectTab(AppTab.RULES) },
                             onGoToSimulate = { viewModel.selectTab(AppTab.SIMULATE) },
                             modifier = contentModifier
@@ -330,6 +331,18 @@ fun AlertFoldApp(viewModel: MainViewModel) {
             event = inspectedEvent,
             isBestCover = isBest,
             isManualCover = inspectedBundle.bundle.isManualCover && isBest,
+            hasCopiedAction = com.example.notifications.EventActionVault.hasAction(
+                inspectedEvent.id,
+                inspectedEvent.sourceKey
+            ),
+            onOpenEvent = {
+                viewModel.closeInspector()
+                viewModel.openCapturedEvent(
+                    inspectedEvent,
+                    inspectedBundle.bundle.packageName,
+                    inspectedBundle.bundle.appName
+                )
+            },
             onSetAsCover = {
                 viewModel.pinEventAsCover(inspectedBundle.bundle.id, inspectedEvent.id)
             },

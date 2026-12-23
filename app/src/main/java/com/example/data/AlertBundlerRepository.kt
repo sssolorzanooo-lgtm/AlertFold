@@ -411,6 +411,15 @@ class AlertBundlerRepository(
         return bundleDao.getBundleWithEvents(bundleId)
     }
 
+    suspend fun findEventBySourceKey(sourceKey: String): CameraEventEntity? {
+        if (sourceKey.isBlank()) return null
+        return eventDao.findBySourceKey(sourceKey)
+    }
+
+    suspend fun getAllEventIds(): Set<String> = eventDao.getAllEventIds().toSet()
+
+    suspend fun getAllSourceKeys(): Set<String> = eventDao.getAllSourceKeys().toSet()
+
     suspend fun getAllReferencedImageRefs(): Set<String> = eventDao.getAllImageRefs().toSet()
 
     suspend fun createBundleFromImages(
@@ -470,6 +479,18 @@ class AlertBundlerRepository(
 
     suspend fun setExpanded(bundleId: String, expanded: Boolean) {
         bundleDao.setExpanded(bundleId, expanded)
+    }
+
+    suspend fun setShadeExpanded(bundleId: String, expanded: Boolean): BundleWithEvents? {
+        bundleDao.setShadeExpanded(bundleId, expanded)
+        return bundleDao.getBundleWithEvents(bundleId)
+    }
+
+    suspend fun toggleShadeExpanded(bundleId: String): BundleWithEvents? {
+        val current = bundleDao.getBundleWithEvents(bundleId) ?: return null
+        val next = !current.bundle.isShadeExpanded
+        bundleDao.setShadeExpanded(bundleId, next)
+        return bundleDao.getBundleWithEvents(bundleId)
     }
 
     suspend fun dismissBundle(bundleId: String) {
