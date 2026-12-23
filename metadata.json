@@ -1,0 +1,6 @@
+{
+  "name": "AlertFold",
+  "description": "Smart camera alert bundler that groups motion bursts into one expandable timeline with the clearest face-and-body thumbnail.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

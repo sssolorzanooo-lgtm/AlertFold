@@ -1,0 +1,140 @@
+package com.example.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Transaction
+import androidx.room.TypeConverter
+import androidx.room.TypeConverters
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+class AlertFoldConverters {
+    @TypeConverter
+    fun fromPriority(value: ThumbnailPriority): String = value.name
+
+    @TypeConverter
+    fun toPriority(value: String): ThumbnailPriority =
+        runCatching { ThumbnailPriority.valueOf(value) }.getOrDefault(ThumbnailPriority.FACE_AND_BODY)
+
+    @TypeConverter
+    fun fromStatus(value: BundleStatus): String = value.name
+
+    @TypeConverter
+    fun toStatus(value: String): BundleStatus =
+        runCatching { BundleStatus.valueOf(value) }.getOrDefault(BundleStatus.READY)
+
+    @TypeConverter
+    fun fromIconKey(value: AppIconKey): String = value.name
+
+    @TypeConverter
+    fun toIconKey(value: String): AppIconKey =
+        runCatching { AppIconKey.valueOf(value) }.getOrDefault(AppIconKey.EUFY)
+}
+
+@Dao
+interface AppRuleDao {
+    @Query("SELECT * FROM app_rules ORDER BY enabled DESC, appName ASC")
+    fun observeRules(): Flow<List<AppRuleEntity>>
+
+    @Query("SELECT * FROM app_rules WHERE id = :id LIMIT 1")
+    suspend fun getRuleById(id: String): AppRuleEntity?
+
+    @Query("SELECT COUNT(*) FROM app_rules")
+    suspend fun countRules(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRule(rule: AppRuleEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRules(rules: List<AppRuleEntity>)
+
+    @Query("DELETE FROM app_rules WHERE id = :id")
+    suspend fun deleteRule(id: String)
+}
+
+@Dao
+interface AlertBundleDao {
+    @Transaction
+    @Query("SELECT * FROM alert_bundles WHERE status != 'DISMISSED' ORDER BY updatedAtMillis DESC")
+    fun observeActiveBundles(): Flow<List<BundleWithEvents>>
+
+    @Transaction
+    @Query("SELECT * FROM alert_bundles WHERE status = 'DISMISSED' ORDER BY updatedAtMillis DESC")
+    fun observeDismissedBundles(): Flow<List<BundleWithEvents>>
+
+    @Transaction
+    @Query("SELECT * FROM alert_bundles WHERE id = :bundleId LIMIT 1")
+    suspend fun getBundleWithEvents(bundleId: String): BundleWithEvents?
+
+    @Query("SELECT * FROM alert_bundles WHERE ruleId = :ruleId AND status = 'COLLECTING' AND windowEndsAtMillis > :nowMillis ORDER BY updatedAtMillis DESC LIMIT 1")
+    suspend fun findOpenCollectingBundle(ruleId: String, nowMillis: Long): AlertBundleEntity?
+
+    @Query("SELECT COUNT(*) FROM alert_bundles")
+    suspend fun countAllBundles(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBundle(bundle: AlertBundleEntity)
+
+    @Update
+    suspend fun updateBundle(bundle: AlertBundleEntity)
+
+    @Query("UPDATE alert_bundles SET isExpanded = :expanded WHERE id = :bundleId")
+    suspend fun setExpanded(bundleId: String, expanded: Boolean)
+
+    @Query("UPDATE alert_bundles SET status = :status, updatedAtMillis = :updatedAtMillis WHERE id = :bundleId")
+    suspend fun setStatus(bundleId: String, status: BundleStatus, updatedAtMillis: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM alert_bundles WHERE status = 'DISMISSED'")
+    suspend fun deleteDismissedBundles()
+
+    @Query("DELETE FROM alert_bundles WHERE id = :bundleId")
+    suspend fun deleteBundle(bundleId: String)
+}
+
+@Dao
+interface CameraEventDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEvent(event: CameraEventEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEvents(events: List<CameraEventEntity>)
+
+    @Update
+    suspend fun updateEvents(events: List<CameraEventEntity>)
+
+    @Query("SELECT * FROM camera_events WHERE bundleId = :bundleId ORDER BY capturedAtMillis ASC")
+    suspend fun getEventsForBundle(bundleId: String): List<CameraEventEntity>
+}
+
+@Database(
+    entities = [AppRuleEntity::class, AlertBundleEntity::class, CameraEventEntity::class],
+    version = 1,
+    exportSchema = false
+)
+@TypeConverters(AlertFoldConverters::class)
+abstract class AlertFoldDatabase : RoomDatabase() {
+    abstract fun appRuleDao(): AppRuleDao
+    abstract fun alertBundleDao(): AlertBundleDao
+    abstract fun cameraEventDao(): CameraEventDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: AlertFoldDatabase? = null
+
+        fun getInstance(context: Context): AlertFoldDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    AlertFoldDatabase::class.java,
+                    "alertfold.db"
+                ).build().also { INSTANCE = it }
+            }
+        }
+    }
+}

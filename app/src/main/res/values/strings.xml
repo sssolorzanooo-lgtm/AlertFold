@@ -1,0 +1,63 @@
+<resources>
+    <string name="app_name">AlertFold</string>
+
+    <!-- Navigation -->
+    <string name="nav_bundles">Bundles</string>
+    <string name="nav_simulate">Simulate</string>
+    <string name="nav_rules">Rules</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Notification Channels -->
+    <string name="channel_bundled_alerts_name">Summarized Camera Alerts</string>
+    <string name="channel_bundled_alerts_desc">Grouped motion alert summaries with the clearest face-and-body thumbnail.</string>
+    <string name="notif_action_open_app">Open App</string>
+    <string name="notif_action_view_timeline">View Timeline</string>
+    <string name="notif_action_dismiss">Dismiss</string>
+
+    <!-- Bundles Screen -->
+    <string name="bundles_header_subtitle">Quiet drawer · Best frame promoted</string>
+    <string name="bundles_empty_title">All clear on the perimeter</string>
+    <string name="bundles_empty_body">Run a camera burst in Simulate to watch multiple motion alerts fold into one clear summary card.</string>
+    <string name="bundles_empty_cta">Launch Burst Lab</string>
+    <string name="action_expand_timeline">Expand timeline</string>
+    <string name="action_collapse_timeline">Hide timeline</string>
+    <string name="action_open_app">Open App</string>
+    <string name="action_reanalyze_ai">Re-rank AI</string>
+    <string name="action_summarize_now">Summarize Now</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_set_cover">Use as Cover</string>
+    <string name="action_retry_ai">Retry AI</string>
+    <string name="badge_best_frame">Best Face &amp; Body</string>
+    <string name="badge_manual_cover">Pinned Cover</string>
+    <string name="badge_analyzing">AI scoring frames…</string>
+    <string name="badge_collecting">Bundling window</string>
+
+    <!-- Simulate Screen -->
+    <string name="simulate_title">Burst Lab</string>
+    <string name="simulate_subtitle">Fire staggered multi-camera alerts to test bundling windows and Gemini face-and-body frame picking.</string>
+    <string name="simulate_custom_title">Custom Photo Burst</string>
+    <string name="simulate_custom_desc">Pick 2–4 photos from your device using the private Android Photo Picker and let AlertFold choose the clearest face and body frame.</string>
+    <string name="simulate_pick_photos">Pick Photos</string>
+    <string name="simulate_run_scenario">Run Burst</string>
+
+    <!-- Rules Screen -->
+    <string name="rules_title">Bundling Rules</string>
+    <string name="rules_subtitle">Choose how long each app groups motion alerts and which frame wins the cover slot.</string>
+    <string name="rules_add_rule">Add Rule</string>
+    <string name="rules_save">Save Rule</string>
+    <string name="rules_cancel">Cancel</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Hub Settings</string>
+    <string name="settings_subtitle">Permissions, notification preview, and transparent compliance details.</string>
+    <string name="settings_notif_title">System Notifications</string>
+    <string name="settings_grant_permission">Allow Notifications</string>
+    <string name="settings_send_test">Send Shade Preview</string>
+    <string name="settings_compliance_title">Creator Program-Compliant Mode</string>
+    <string name="settings_compliance_body">This build does not read other apps\' notifications via NotificationListenerService or query all installed packages. It uses local Android notifications (POST_NOTIFICATIONS), targeted app links, the Photo Picker, and the in-app Burst Lab so you can experience full summarization safely.</string>
+    <string name="settings_ai_title">Gemini Vision Frame Ranking</string>
+    <string name="settings_ai_body">Powered by Firebase AI Logic with App Check attestation. No API key or sign-in required. All candidate frames in a burst are compared side by side for face clarity, body visibility, lighting, and motion blur.</string>
+    <string name="settings_clear_history">Clear Dismissed History</string>
+    <string name="settings_reset_samples">Restore Sample Bundles</string>
+</resources>

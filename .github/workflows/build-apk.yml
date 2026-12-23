@@ -1,0 +1,159 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'APK build type'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_VERSION: '21'
+  COMPILE_SDK: '37'
+
+jobs:
+  build-apk:
+    name: Build ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || github.event.inputs.build_type || 'debug' }} APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }} (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Accept SDK licenses & install API ${{ env.COMPILE_SDK }}
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-${COMPILE_SDK}" || \
+            sdkmanager "platforms;android-${COMPILE_SDK}.0" || \
+            echo "Warning: explicit android-${COMPILE_SDK} install returned non-zero; letting Gradle resolve."
+
+      - name: Set up Gradle cache (Gradle 9.3.1)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure gradlew is executable
+        run: |
+          if [ ! -f gradlew ]; then
+            echo "::error::gradlew is missing. Ensure gradle wrapper files are committed."
+            exit 1
+          fi
+          chmod +x gradlew
+
+      - name: Restore google-services.json (optional secret override)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Wrote app/google-services.json from secret."
+          elif [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json not found. Firebase AI Logic calls will not work in this APK."
+          fi
+
+      - name: Extract app version metadata
+        id: meta
+        run: |
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/.*=[[:space:]]*([0-9]+).*/\1/')
+          BUILD_TYPE="${{ startsWith(github.ref, 'refs/tags/v') && 'release' || github.event.inputs.build_type || 'debug' }}"
+          echo "version_name=${VERSION_NAME:-1.0}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE:-1}" >> "$GITHUB_OUTPUT"
+          echo "build_type=$BUILD_TYPE" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare debug keystore (matches debugConfig in app/build.gradle.kts)
+        if: steps.meta.outputs.build_type == 'debug'
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+            echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "Generated ephemeral debug.keystore for CI."
+          fi
+
+      - name: Prepare release keystore (matches release signingConfig)
+        if: steps.meta.outputs.build_type == 'release'
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD secret."
+            exit 1
+          fi
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/my-upload-key.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/my-upload-key.jks" >> "$GITHUB_ENV"
+
+      - name: Build Debug APK (universal)
+        if: steps.meta.outputs.build_type == 'debug'
+        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Build Release APK (universal)
+        if: steps.meta.outputs.build_type == 'release'
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --stacktrace --no-daemon
+
+      - name: Rename APK with version metadata
+        id: apk
+        run: |
+          BUILD_TYPE="${{ steps.meta.outputs.build_type }}"
+          VERSION_NAME="${{ steps.meta.outputs.version_name }}"
+          VERSION_CODE="${{ steps.meta.outputs.version_code }}"
+          SRC_DIR="app/build/outputs/apk/${BUILD_TYPE}"
+          SRC_APK=$(ls "$SRC_DIR"/*.apk | head -n1)
+          OUT_NAME="AlertFold-v${VERSION_NAME}-${VERSION_CODE}-${BUILD_TYPE}.apk"
+          cp "$SRC_APK" "$RUNNER_TEMP/$OUT_NAME"
+          echo "apk_path=$RUNNER_TEMP/$OUT_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$OUT_NAME" >> "$GITHUB_OUTPUT"
+          ls -lh "$RUNNER_TEMP/$OUT_NAME"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlertFold-v${{ steps.meta.outputs.version_name }}-${{ steps.meta.outputs.version_code }}-${{ steps.meta.outputs.build_type }}
+          path: ${{ steps.apk.outputs.apk_path }}
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Attach APK to GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.meta.outputs.build_type == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.apk.outputs.apk_path }}
+          generate_release_notes: true

@@ -1,0 +1,1039 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.BundleStatus
+import com.example.data.BundleWithEvents
+import com.example.data.CameraEventEntity
+import com.example.ui.ActiveSimulationState
+import com.example.ui.components.AppIconBadge
+import com.example.ui.components.CameraThumbnail
+import com.example.ui.components.ScoreChip
+import com.example.ui.components.formatExactTime
+import com.example.ui.components.formatRelativeTime
+import com.example.ui.components.formatWindowDuration
+import com.example.ui.theme.AlertCoral
+import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.ClearEmerald
+import com.example.ui.theme.CoralContainer
+import com.example.ui.theme.ElevatedContainer
+import com.example.ui.theme.GraphiteContainer
+import com.example.ui.theme.InfoSky
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.SlateSurface
+import com.example.ui.theme.SteelBorder
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BundlesScreen(
+    bundles: List<BundleWithEvents>,
+    activeRulesCount: Int,
+    totalAlertsFolded: Int,
+    notificationsSaved: Int,
+    nowMillis: Long,
+    activeSimulation: ActiveSimulationState?,
+    onToggleExpand: (bundleId: String, currentlyExpanded: Boolean) -> Unit,
+    onDismissBundle: (bundleId: String, title: String) -> Unit,
+    onOpenApp: (packageName: String, appName: String) -> Unit,
+    onReanalyze: (bundleId: String) -> Unit,
+    onSummarizeNow: (bundleId: String) -> Unit,
+    onInspectEvent: (bundleId: String, event: CameraEventEntity) -> Unit,
+    onGoToSimulate: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val amberGlow = SignalAmber.copy(alpha = 0.14f)
+
+    LazyColumn(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(amberGlow, Color.Transparent),
+                        center = Offset(size.width * 0.85f, 0f),
+                        radius = size.width * 0.9f
+                    ),
+                    radius = size.width * 0.9f,
+                    center = Offset(size.width * 0.85f, 0f)
+                )
+            }
+            .testTag("bundles_list")
+    ) {
+        item(key = "header") {
+            BundlesHeader(
+                activeRulesCount = activeRulesCount,
+                bundleCount = bundles.size,
+                totalAlertsFolded = totalAlertsFolded,
+                notificationsSaved = notificationsSaved,
+                activeSimulation = activeSimulation,
+                onGoToSimulate = onGoToSimulate
+            )
+        }
+
+        if (bundles.isEmpty()) {
+            item(key = "empty_state") {
+                EmptyBundlesCard(onGoToSimulate = onGoToSimulate)
+            }
+        } else {
+            items(
+                items = bundles,
+                key = { it.bundle.id }
+            ) { item ->
+                val dismissState = rememberSwipeToDismissBoxState()
+                LaunchedEffect(dismissState.currentValue) {
+                    if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart ||
+                        dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd
+                    ) {
+                        onDismissBundle(item.bundle.id, item.bundle.title)
+                    }
+                }
+
+                SwipeToDismissBox(
+                    state = dismissState,
+                    backgroundContent = {
+                        val isDismissing = dismissState.targetValue != SwipeToDismissBoxValue.Settled
+                        val alignment = if (dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd) {
+                            Alignment.CenterStart
+                        } else Alignment.CenterEnd
+                        Box(
+                            contentAlignment = alignment,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(if (isDismissing) CoralContainer else GraphiteContainer)
+                                .padding(horizontal = 24.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = "Swipe to dismiss bundle",
+                                    tint = AlertCoral
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Dismiss bundle",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = AlertCoral
+                                )
+                            }
+                        }
+                    },
+                    content = {
+                        AlertBundleCard(
+                            item = item,
+                            nowMillis = nowMillis,
+                            onToggleExpand = { onToggleExpand(item.bundle.id, item.bundle.isExpanded) },
+                            onOpenApp = { onOpenApp(item.bundle.packageName, item.bundle.appName) },
+                            onReanalyze = { onReanalyze(item.bundle.id) },
+                            onSummarizeNow = { onSummarizeNow(item.bundle.id) },
+                            onInspectEvent = { ev -> onInspectEvent(item.bundle.id, ev) }
+                        )
+                    }
+                )
+            }
+        }
+
+        item(key = "bottom_spacer") {
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun BundlesHeader(
+    activeRulesCount: Int,
+    bundleCount: Int,
+    totalAlertsFolded: Int,
+    notificationsSaved: Int,
+    activeSimulation: ActiveSimulationState?,
+    onGoToSimulate: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Surface(
+                        color = AmberContainer,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.border(1.dp, SignalAmber.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(SignalAmber)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "$activeRulesCount ACTIVE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalAmber,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.bundles_header_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Button(
+                onClick = onGoToSimulate,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SignalAmber,
+                    contentColor = ObsidianCanvas
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("header_simulate_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(text = "Test", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Compact calm telemetry strip
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            MetricPill(
+                label = "Bundles",
+                value = bundleCount.toString(),
+                accent = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            MetricPill(
+                label = "Folded Alerts",
+                value = totalAlertsFolded.toString(),
+                accent = SignalAmber,
+                modifier = Modifier.weight(1f)
+            )
+            MetricPill(
+                label = "Clutter Saved",
+                value = notificationsSaved.toString(),
+                accent = ClearEmerald,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        AnimatedVisibility(visible = activeSimulation != null) {
+            activeSimulation?.let { sim ->
+                Surface(
+                    color = AmberContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .border(1.dp, SignalAmber.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(
+                                    color = SignalAmber,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Burst streaming · ${sim.scenarioTitle}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Text(
+                                text = "${sim.framesSent}/${sim.totalFrames}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SignalAmber
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { sim.framesSent.toFloat() / sim.totalFrames.coerceAtLeast(1) },
+                            color = SignalAmber,
+                            trackColor = SlateSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricPill(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = SlateSurface,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.border(1.dp, SteelBorder, RoundedCornerShape(14.dp))
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                color = accent
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlertBundleCard(
+    item: BundleWithEvents,
+    nowMillis: Long,
+    onToggleExpand: () -> Unit,
+    onOpenApp: () -> Unit,
+    onReanalyze: () -> Unit,
+    onSummarizeNow: () -> Unit,
+    onInspectEvent: (CameraEventEntity) -> Unit
+) {
+    val bundle = item.bundle
+    val events = item.sortedEvents
+    val best = item.bestEvent
+    val appAccent = Color(bundle.accentHex)
+    val isCollecting = bundle.status == BundleStatus.COLLECTING
+    val isAnalyzing = bundle.status == BundleStatus.ANALYZING
+    val borderColor = when {
+        isAnalyzing || isCollecting -> SignalAmber.copy(alpha = 0.65f)
+        bundle.isExpanded -> appAccent.copy(alpha = 0.45f)
+        else -> SteelBorder
+    }
+
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (bundle.isExpanded) 180f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "timeline_chevron"
+    )
+
+    Surface(
+        color = SlateSurface,
+        shape = RoundedCornerShape(20.dp),
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, borderColor, RoundedCornerShape(20.dp))
+            .testTag("bundle_card_${bundle.id}")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Hero winning thumbnail with anchored app badge & status chips
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clickable(enabled = best != null) {
+                        best?.let { onInspectEvent(it) }
+                    }
+            ) {
+                CameraThumbnail(
+                    imageRef = best?.imageRef.orEmpty(),
+                    contentDescription = best?.let { "${it.cameraZone} best thumbnail" }
+                        ?: bundle.title,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Soft dark scrim for top badges and bottom title contrast
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to ObsidianCanvas.copy(alpha = 0.55f),
+                                0.32f to Color.Transparent,
+                                0.58f to Color.Transparent,
+                                1.0f to ObsidianCanvas.copy(alpha = 0.9f)
+                            )
+                        )
+                )
+
+                // Top-left anchored original app icon badge + name pill
+                Surface(
+                    color = ObsidianCanvas.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp)
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 5.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+                    ) {
+                        AppIconBadge(
+                            iconKey = bundle.iconKey,
+                            accentColor = appAccent,
+                            size = 24.dp,
+                            showBorder = false
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = bundle.appName,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                // Top-right winning frame badge
+                val (badgeText, badgeColor, badgeIcon) = when {
+                    isAnalyzing -> Triple(
+                        stringResource(R.string.badge_analyzing),
+                        SignalAmber,
+                        Icons.Rounded.AutoAwesome
+                    )
+                    isCollecting -> Triple(
+                        stringResource(R.string.badge_collecting),
+                        SignalAmber,
+                        Icons.Rounded.NotificationsActive
+                    )
+                    bundle.isManualCover -> Triple(
+                        stringResource(R.string.badge_manual_cover),
+                        SignalAmber,
+                        Icons.Rounded.PushPin
+                    )
+                    else -> Triple(
+                        stringResource(R.string.badge_best_frame),
+                        ClearEmerald,
+                        Icons.Rounded.AutoAwesome
+                    )
+                }
+
+                Surface(
+                    color = badgeColor.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        if (isAnalyzing) {
+                            CircularProgressIndicator(
+                                color = ObsidianCanvas,
+                                strokeWidth = 1.8.dp,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = badgeIcon,
+                                contentDescription = null,
+                                tint = ObsidianCanvas,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ObsidianCanvas,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                // Bottom hero overlay: bundle count + camera winner + relative time
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = bundle.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = item.routePath.ifBlank { best?.cameraZone ?: "Motion event" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.82f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        color = ObsidianCanvas.copy(alpha = 0.82f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.border(
+                            1.dp,
+                            Color.White.copy(alpha = 0.16f),
+                            RoundedCornerShape(10.dp)
+                        )
+                    ) {
+                        val spanLabel = if (item.spanSeconds > 0) " · ${item.spanSeconds}s" else ""
+                        Text(
+                            text = "${events.size} alerts$spanLabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SignalAmber,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            // Card summary body
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = formatRelativeTime(bundle.updatedAtMillis, nowMillis),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (best != null && best.overallScore > 0) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ScoreChip("FACE", best.faceScore, ClearEmerald)
+                            ScoreChip("BODY", best.bodyScore, SignalAmber)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = bundle.movementSummary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = bundle.selectionRationale,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (isCollecting) {
+                    val remainingSec = ((bundle.windowEndsAtMillis - nowMillis) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(0)
+                    val progress = 1f - (remainingSec.toFloat() / bundle.windowSeconds.coerceAtLeast(1))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Window closes in ${formatWindowDuration(remainingSec)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SignalAmber
+                        )
+                        Text(
+                            text = "${events.size} queued",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(5.dp))
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        color = SignalAmber,
+                        trackColor = ElevatedContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape)
+                    )
+                }
+
+                if (!bundle.aiErrorMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = CoralContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, AlertCoral.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = AlertCoral,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = bundle.aiErrorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onReanalyze,
+                                modifier = Modifier.testTag("retry_ai_${bundle.id}")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.action_retry_ai),
+                                    color = SignalAmber
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Primary action strip
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onOpenApp,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AmberContainer,
+                            contentColor = SignalAmber
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("open_app_${bundle.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_open_app),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = if (isCollecting) onSummarizeNow else onReanalyze,
+                        enabled = !isAnalyzing,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, SteelBorder),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("ai_action_${bundle.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isCollecting) Icons.Rounded.AutoAwesome else Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = if (isAnalyzing) MaterialTheme.colorScheme.onSurfaceVariant else SignalAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (isCollecting) {
+                                stringResource(R.string.action_summarize_now)
+                            } else {
+                                stringResource(R.string.action_reanalyze_ai)
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isAnalyzing) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider(color = SteelBorder)
+
+                // Expand / collapse timeline toggle bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onToggleExpand() }
+                        .padding(horizontal = 4.dp)
+                        .testTag("expand_timeline_${bundle.id}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (bundle.isExpanded) {
+                            stringResource(R.string.action_collapse_timeline)
+                        } else {
+                            "${stringResource(R.string.action_expand_timeline)} (${events.size} frames)"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SignalAmber
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = if (bundle.isExpanded) "Collapse timeline" else "Expand timeline",
+                        tint = SignalAmber,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .rotate(chevronRotation)
+                    )
+                }
+
+                // Expandable camera timeline with thumbnails
+                AnimatedVisibility(
+                    visible = bundle.isExpanded,
+                    enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                    exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 4.dp)
+                    ) {
+                        events.forEachIndexed { index, event ->
+                            TimelineEventRow(
+                                event = event,
+                                isBest = event.id == best?.id,
+                                isManual = bundle.isManualCover && event.id == best?.id,
+                                isFirst = index == 0,
+                                isLast = index == events.lastIndex,
+                                onClick = { onInspectEvent(event) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelineEventRow(
+    event: CameraEventEntity,
+    isBest: Boolean,
+    isManual: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
+    onClick: () -> Unit
+) {
+    val nodeColor = when {
+        isBest && isManual -> SignalAmber
+        isBest -> ClearEmerald
+        else -> MaterialTheme.colorScheme.outline
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClick() }
+            .padding(vertical = 6.dp)
+            .testTag("timeline_event_${event.id}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Vertical timeline rail + node
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.width(22.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height(16.dp)
+                    .background(if (isFirst) Color.Transparent else SteelBorder)
+            )
+            Box(
+                modifier = Modifier
+                    .size(if (isBest) 11.dp else 8.dp)
+                    .clip(CircleShape)
+                    .background(nodeColor)
+            )
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height(28.dp)
+                    .background(if (isLast) Color.Transparent else SteelBorder)
+            )
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        // Thumbnail preview
+        Box(
+            modifier = Modifier
+                .width(86.dp)
+                .height(54.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .border(
+                    width = if (isBest) 1.5.dp else 1.dp,
+                    color = if (isBest) nodeColor else SteelBorder,
+                    shape = RoundedCornerShape(10.dp)
+                )
+        ) {
+            CameraThumbnail(
+                imageRef = event.imageRef,
+                contentDescription = "${event.cameraZone} thumbnail",
+                modifier = Modifier.fillMaxSize()
+            )
+            if (isBest) {
+                Surface(
+                    color = nodeColor,
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(3.dp)
+                ) {
+                    Text(
+                        text = if (isManual) "PIN" else "BEST",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ObsidianCanvas,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = event.cameraZone,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (isBest) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = formatExactTime(event.capturedAtMillis),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = event.aiNote.ifBlank { event.caption },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (event.overallScore > 0) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    ScoreChip("F", event.faceScore, ClearEmerald)
+                    ScoreChip("B", event.bodyScore, SignalAmber)
+                    ScoreChip("S", event.sharpnessScore, InfoSky)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyBundlesCard(onGoToSimulate: () -> Unit) {
+    Surface(
+        color = SlateSurface,
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, SteelBorder, RoundedCornerShape(22.dp))
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp, vertical = 38.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(AmberContainer)
+                    .border(1.dp, SignalAmber.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = SignalAmber,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.bundles_empty_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.bundles_empty_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Button(
+                onClick = onGoToSimulate,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SignalAmber,
+                    contentColor = ObsidianCanvas
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("empty_launch_simulator_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.bundles_empty_cta),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
+}

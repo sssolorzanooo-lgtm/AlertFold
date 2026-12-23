@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsidian_bg">#FF0B0D11</color>
+    <color name="amber_primary">#FFF5A623</color>
+    <color name="notification_accent">#FFF5A623</color>
+</resources>
