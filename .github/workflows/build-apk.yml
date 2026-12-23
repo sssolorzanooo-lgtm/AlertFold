@@ -72,7 +72,8 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             echo "Wrote app/google-services.json from secret."
           elif [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json not found. Firebase AI Logic calls will not work in this APK."
+            echo "::error::app/google-services.json is missing. Commit app/google-services.json or add the GOOGLE_SERVICES_JSON repository secret so FirebaseApp initializes at runtime."
+            exit 1
           fi
 
       - name: Extract app version metadata

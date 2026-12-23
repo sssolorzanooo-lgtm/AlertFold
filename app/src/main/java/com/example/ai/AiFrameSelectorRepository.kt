@@ -167,6 +167,13 @@ class AiFrameSelectorRepository(private val context: Context) {
             )
         }
 
+        if (ensureFirebaseAppInitialized(context) == null) {
+            return AiAnalysisOutcome.Failure(
+                "Firebase is not configured in this APK build (missing app/google-services.json). " +
+                    "Commit app/google-services.json or set the GOOGLE_SERVICES_JSON secret in GitHub Actions, then rebuild."
+            )
+        }
+
         val bitmaps = withContext(Dispatchers.IO) {
             events.mapNotNull { event ->
                 decodeScaledBitmap(context, event.imageRef, MAX_INLINE_EDGE_PX)?.let { bmp ->
