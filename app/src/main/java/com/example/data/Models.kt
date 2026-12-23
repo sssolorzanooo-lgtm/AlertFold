@@ -9,9 +9,9 @@ import androidx.room.Relation
 
 enum class ThumbnailPriority(val label: String, val shortLabel: String, val description: String) {
     PRIORITY_ORDER(
-        label = "Camera Title Order",
-        shortLabel = "Title Order",
-        description = "Pick the notification thumbnail matching the highest-ranked camera title in your list."
+        label = "Device Title Order",
+        shortLabel = "Device Order",
+        description = "Pick the notification thumbnail matching the highest-ranked device title in your list (cameras, door sensors, alarms, etc.)."
     ),
     LATEST(
         label = "Most Recent Alert",
@@ -100,7 +100,7 @@ data class CameraEventEntity(
     val caption: String,
     val imageRef: String,
     val capturedAtMillis: Long,
-    val priorityRank: Int = 0, // 1-based match position in user's camera title list; 0 = unmatched
+    val priorityRank: Int = 0, // 1-based match position in user's device title list; 0 = unmatched
     val matchLabel: String = ""
 )
 
@@ -257,113 +257,9 @@ object CameraPriorityMatcher {
             PrioritySelectionResult(
                 bestEventId = fallback.id,
                 movementSummary = summary,
-                selectionRationale = "No camera title matched your list · Showing latest (${fallback.cameraZone}).",
+                selectionRationale = "No device title matched your list · Showing latest (${fallback.cameraZone}).",
                 updatedEvents = rankedEvents
             )
         }
     }
-}
-
-data class ScenarioFrame(
-    val cameraZone: String,
-    val caption: String,
-    val imageRef: String,
-    val delaySeconds: Int
-)
-
-data class BurstScenario(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val tag: String,
-    val ruleId: String,
-    val appName: String,
-    val previewImageRef: String,
-    val frames: List<ScenarioFrame>
-)
-
-object SampleScenarios {
-    val presets: List<BurstScenario> = listOf(
-        BurstScenario(
-            id = "scenario_walkway_wins",
-            title = "Front Yard, Walkway & Doorbell",
-            subtitle = "3 alerts arrive · tests #1 Walkway beating Doorbell and Front Yard",
-            tag = "3 CAMERAS",
-            ruleId = "rule_eufy",
-            appName = "Eufy Security",
-            previewImageRef = "drawable:img_cam_walkway_side",
-            frames = listOf(
-                ScenarioFrame(
-                    cameraZone = "Front Yard",
-                    caption = "Motion detected near driveway",
-                    imageRef = "drawable:img_cam_driveway_far",
-                    delaySeconds = 0
-                ),
-                ScenarioFrame(
-                    cameraZone = "Walkway",
-                    caption = "Person walking past hedges",
-                    imageRef = "drawable:img_cam_walkway_side",
-                    delaySeconds = 1
-                ),
-                ScenarioFrame(
-                    cameraZone = "Doorbell",
-                    caption = "Person at front door",
-                    imageRef = "drawable:img_cam_porch_clear",
-                    delaySeconds = 2
-                )
-            )
-        ),
-        BurstScenario(
-            id = "scenario_doorbell_wins",
-            title = "Doorbell & Patio",
-            subtitle = "Walkway unavailable · tests #2 Doorbell beating Patio",
-            tag = "NO WALKWAY",
-            ruleId = "rule_eufy",
-            appName = "Eufy Security",
-            previewImageRef = "drawable:img_cam_porch_clear",
-            frames = listOf(
-                ScenarioFrame(
-                    cameraZone = "Patio",
-                    caption = "Motion detected near patio door",
-                    imageRef = "drawable:img_cam_night_gate",
-                    delaySeconds = 0
-                ),
-                ScenarioFrame(
-                    cameraZone = "Doorbell",
-                    caption = "Visitor rang doorbell",
-                    imageRef = "drawable:img_cam_porch_clear",
-                    delaySeconds = 2
-                )
-            )
-        ),
-        BurstScenario(
-            id = "scenario_patio_wins",
-            title = "Patio, Backyard & Extra Camera",
-            subtitle = "Top 4 unavailable · tests #5 Patio beating Backyard and Extra Camera",
-            tag = "BACK FALLBACK",
-            ruleId = "rule_eufy",
-            appName = "Eufy Security",
-            previewImageRef = "drawable:img_cam_night_gate",
-            frames = listOf(
-                ScenarioFrame(
-                    cameraZone = "Extra Camera",
-                    caption = "Motion detected on side fence",
-                    imageRef = "drawable:img_cam_driveway_far",
-                    delaySeconds = 0
-                ),
-                ScenarioFrame(
-                    cameraZone = "Backyard",
-                    caption = "Motion crossing lawn",
-                    imageRef = "drawable:img_cam_walkway_side",
-                    delaySeconds = 1
-                ),
-                ScenarioFrame(
-                    cameraZone = "Patio",
-                    caption = "Movement spotted on patio",
-                    imageRef = "drawable:img_cam_night_gate",
-                    delaySeconds = 2
-                )
-            )
-        )
-    )
 }

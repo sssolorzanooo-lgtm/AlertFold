@@ -225,7 +225,7 @@ fun SettingsScreen(
             }
         }
 
-        // Camera Title Priority summary card
+        // Device Title Priority summary card
         item(key = "priority_info_card") {
             Surface(
                 color = SlateSurface,
@@ -283,7 +283,7 @@ fun SettingsScreen(
                             .testTag("settings_edit_order_button")
                     ) {
                         Text(
-                            text = "Edit Camera Title Order",
+                            text = "Edit Device Order",
                             color = SignalAmber
                         )
                     }

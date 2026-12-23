@@ -90,7 +90,7 @@ private val WINDOW_OPTIONS = listOf(15, 30, 60, 120, 300, 600)
 private val ACCENT_OPTIONS = listOf(0xFFF5A623L, 0xFF60A5FAL, 0xFF34D399L, 0xFFF87171L, 0xFFA78BFAL)
 
 private enum class RulesSection(val label: String) {
-    CAMERA_ORDER("Camera Order"),
+    DEVICE_ORDER("Device Order"),
     APP_RULES("App Rules")
 }
 
@@ -108,10 +108,10 @@ fun RulesScreen(
     onResetCameraTitles: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeSection by remember { mutableStateOf(RulesSection.CAMERA_ORDER) }
+    var activeSection by remember { mutableStateOf(RulesSection.DEVICE_ORDER) }
     var editingRule by remember { mutableStateOf<AppRuleEntity?>(null) }
     var isCreatingNewRule by remember { mutableStateOf(false) }
-    var showAddCameraDialog by remember { mutableStateOf(false) }
+    var showAddDeviceDialog by remember { mutableStateOf(false) }
 
     val sortedPriorities = remember(cameraPriorities) {
         cameraPriorities.sortedBy { it.sortOrder }
@@ -146,8 +146,8 @@ fun RulesScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Button(
                     onClick = {
-                        if (activeSection == RulesSection.CAMERA_ORDER) {
-                            showAddCameraDialog = true
+                        if (activeSection == RulesSection.DEVICE_ORDER) {
+                            showAddDeviceDialog = true
                         } else {
                             isCreatingNewRule = true
                             editingRule = AppRuleEntity(
@@ -172,7 +172,7 @@ fun RulesScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier
                         .height(48.dp)
-                        .testTag(if (activeSection == RulesSection.CAMERA_ORDER) "add_camera_button" else "add_rule_button")
+                        .testTag(if (activeSection == RulesSection.DEVICE_ORDER) "add_device_button" else "add_rule_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
@@ -181,14 +181,14 @@ fun RulesScreen(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (activeSection == RulesSection.CAMERA_ORDER) "Camera" else "Rule",
+                        text = if (activeSection == RulesSection.DEVICE_ORDER) "Device" else "Rule",
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
         }
 
-        // Clean segmented pill switcher between Camera Order and App Rules
+        // Clean segmented pill switcher between Device Order and App Rules
         item(key = "section_switcher") {
             Surface(
                 color = SlateSurface,
@@ -226,7 +226,7 @@ fun RulesScreen(
             }
         }
 
-        if (activeSection == RulesSection.CAMERA_ORDER) {
+        if (activeSection == RulesSection.DEVICE_ORDER) {
             item(key = "priority_hint") {
                 Surface(
                     color = SlateSurface,
@@ -236,7 +236,7 @@ fun RulesScreen(
                         .border(1.dp, SteelBorder, RoundedCornerShape(14.dp))
                 ) {
                     Text(
-                        text = "The first matching notification title in this list becomes the bundle thumbnail. If #1 isn't in the burst, #2 is chosen, and so on. Changes update active bundles immediately.",
+                        text = "The first matching device title (cameras, door sensors, motion sensors, alarms, etc.) becomes the bundle thumbnail. If #1 isn't in the burst, #2 is chosen, and so on.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(12.dp)
@@ -260,6 +260,33 @@ fun RulesScreen(
                 )
             }
 
+            item(key = "add_device_inline") {
+                Button(
+                    onClick = { showAddDeviceDialog = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AmberContainer,
+                        contentColor = SignalAmber
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .border(1.dp, SignalAmber.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .testTag("add_device_inline_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.rules_add_camera),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+
             item(key = "reset_priorities") {
                 OutlinedButton(
                     onClick = onResetCameraTitles,
@@ -277,7 +304,7 @@ fun RulesScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Restore Default 7-Camera Order",
+                        text = "Restore Default 7-Device Order",
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -300,12 +327,12 @@ fun RulesScreen(
         }
     }
 
-    if (showAddCameraDialog) {
+    if (showAddDeviceDialog) {
         AddCameraTitleDialog(
-            onDismiss = { showAddCameraDialog = false },
+            onDismiss = { showAddDeviceDialog = false },
             onAdd = { title ->
                 onAddCameraTitle(title)
-                showAddCameraDialog = false
+                showAddDeviceDialog = false
             }
         )
     }
@@ -467,7 +494,7 @@ private fun AddCameraTitleDialog(
         containerColor = SlateSurface,
         title = {
             Text(
-                text = "Add Camera Title",
+                text = "Add Device Title",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -475,7 +502,7 @@ private fun AddCameraTitleDialog(
         text = {
             Column {
                 Text(
-                    text = "Enter the camera title exactly as it appears on the notification (case-insensitive).",
+                    text = "Enter the device name (camera, door sensor, motion sensor, alarm, etc.) as it appears on the notification.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -483,7 +510,7 @@ private fun AddCameraTitleDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("e.g. Garage, Side Gate, Porch") },
+                    label = { Text("e.g. Front Door Sensor, Garage, Alarm") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = SignalAmber,

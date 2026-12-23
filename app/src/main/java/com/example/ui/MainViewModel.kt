@@ -9,13 +9,11 @@ import com.example.data.AlertFoldDatabase
 import com.example.data.AppRuleEntity
 import com.example.data.BundleStatus
 import com.example.data.BundleWithEvents
-import com.example.data.BurstScenario
 import com.example.data.CameraEventEntity
 import com.example.data.CameraPriorityEntity
 import com.example.data.UserPreferences
 import com.example.data.UserPreferencesRepository
 import com.example.notifications.LocalNotificationPublisher
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -82,8 +80,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _toasts = MutableSharedFlow<UiToast>(extraBufferCapacity = 8)
     val toasts: SharedFlow<UiToast> = _toasts.asSharedFlow()
-
-    private var simJob: Job? = null
 
     val uiState: StateFlow<MainUiState> = combine(
         combine(
@@ -225,7 +221,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val updated = repository.applyPriorityToBundle(bundleId, forceClearManual = true)
             if (updated != null) {
                 val winner = updated.bestEvent?.cameraZone ?: "latest"
-                _toasts.tryEmit(UiToast.Info("Applied camera title order — $winner selected."))
+                _toasts.tryEmit(UiToast.Info("Applied device order — $winner selected."))
                 val rule = repository.getRule(updated.bundle.ruleId)
                 if (rule?.autoNotify == true && uiState.value.preferences.autoNotifyEnabled) {
                     notificationPublisher.publishBundleNotification(updated)
@@ -234,15 +230,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Camera Title Priority CRUD ---
+    // --- Device Title Priority CRUD ---
 
     fun addCameraTitle(title: String) {
         viewModelScope.launch {
             val added = repository.addCameraTitle(title)
             if (added) {
-                _toasts.tryEmit(UiToast.Info("Added \"${title.trim()}\" to camera priority order."))
+                _toasts.tryEmit(UiToast.Info("Added \"${title.trim()}\" to device order."))
             } else {
-                _toasts.tryEmit(UiToast.Info("Enter a unique camera title."))
+                _toasts.tryEmit(UiToast.Info("Enter a unique device title."))
             }
         }
     }
@@ -269,67 +265,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resetDefaultCameraTitles() {
         viewModelScope.launch {
             repository.resetDefaultCameraTitles()
-            _toasts.tryEmit(UiToast.Info("Restored default 7-camera priority order."))
+            _toasts.tryEmit(UiToast.Info("Restored default 7-device priority order."))
         }
     }
 
-    // --- Simulator ---
-
-    fun runBurstScenario(scenario: BurstScenario) {
-        if (simJob?.isActive == true) {
-            _toasts.tryEmit(UiToast.Info("A burst is already streaming in — watch the live window."))
-            return
-        }
-        simJob = viewModelScope.launch {
-            val selectedRule = repository.getRule(_selectedRuleIdForSim.value)
-                ?: repository.getRule(scenario.ruleId)
-                ?: AppRuleEntity(
-                    id = "rule_eufy",
-                    appName = "Eufy Security",
-                    packageName = "com.oceanwing.battery.cam"
-                )
-
-            _currentTab.value = AppTab.BUNDLES
-            var activeBundleId = ""
-            scenario.frames.forEachIndexed { index, frame ->
-                if (index > 0) {
-                    delay(950L)
-                }
-                val item = repository.addEventToBundleWindow(
-                    rule = selectedRule,
-                    titleHint = scenario.title,
-                    cameraZone = frame.cameraZone,
-                    caption = frame.caption,
-                    imageRef = frame.imageRef
-                )
-                activeBundleId = item.bundle.id
-                _activeSimulation.value = ActiveSimulationState(
-                    scenarioTitle = scenario.title,
-                    bundleId = activeBundleId,
-                    framesSent = index + 1,
-                    totalFrames = scenario.frames.size,
-                    isRunning = index < scenario.frames.lastIndex
-                )
-            }
-            _activeSimulation.value = null
-            if (activeBundleId.isNotBlank()) {
-                val finalized = repository.applyPriorityToBundle(activeBundleId, forceClearManual = true)
-                if (finalized != null) {
-                    val winner = finalized.bestEvent?.cameraZone ?: "latest"
-                    _toasts.tryEmit(
-                        UiToast.Info("Folded ${finalized.events.size} alerts · Cover set to $winner.")
-                    )
-                    if (selectedRule.autoNotify && uiState.value.preferences.autoNotifyEnabled) {
-                        notificationPublisher.publishBundleNotification(finalized)
-                    }
-                }
-            }
-        }
-    }
+    // --- Custom Burst ---
 
     fun runCustomPhotoBurst(items: List<Pair<Uri, String>>) {
         if (items.size < 2) {
-            _toasts.tryEmit(UiToast.Info("Pick at least 2 photos so AlertFold can pick by camera title."))
+            _toasts.tryEmit(UiToast.Info("Pick at least 2 photos so AlertFold can pick by device title."))
             return
         }
         viewModelScope.launch {

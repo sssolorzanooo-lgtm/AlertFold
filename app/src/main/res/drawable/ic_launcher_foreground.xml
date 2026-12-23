@@ -1,8 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/alertfold_icon_src"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist upper stacked-fold chevron mark representing grouped alerts -->
+    <path
+        android:pathData="M42,39 L54,28 L66,39"
+        android:strokeColor="#041A26"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.4" />
+
+    <!-- Bold geometric open bundling-window dial ring with clean upper-right gap -->
+    <path
+        android:pathData="M60.88,50.17 A12.0,12.0 0 1,0 65.59,63.11"
+        android:strokeColor="#041A26"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.5" />
+
+    <!-- Angled dial hand separated cleanly inside the opening -->
+    <path
+        android:pathData="M54,60 L58.6,56.8"
+        android:strokeColor="#041A26"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
+</vector>

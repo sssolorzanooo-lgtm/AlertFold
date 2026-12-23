@@ -258,7 +258,6 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                             selectedRuleId = state.selectedRuleIdForSim,
                             isSimulationRunning = state.activeSimulation?.isRunning == true,
                             onSelectRule = viewModel::selectSimulationRule,
-                            onRunScenario = viewModel::runBurstScenario,
                             onCustomBurstSubmitted = viewModel::runCustomPhotoBurst,
                             modifier = contentModifier
                         )

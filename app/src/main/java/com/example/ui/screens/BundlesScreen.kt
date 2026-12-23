@@ -447,7 +447,7 @@ private fun AlertBundleCard(
             .testTag("bundle_card_${bundle.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Hero winning thumbnail selected by camera title priority order
+            // Hero winning thumbnail selected by device title priority order
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -503,7 +503,7 @@ private fun AlertBundleCard(
                     }
                 }
 
-                // Winning camera title priority badge
+                // Winning device title priority badge
                 val (badgeText, badgeColor, badgeIcon) = when {
                     isCollecting -> Triple(
                         stringResource(R.string.badge_collecting),
@@ -1005,8 +1005,8 @@ private fun FreshSetupCard(
 
             SetupStepRow(
                 icon = Icons.Rounded.FormatListNumbered,
-                title = "Camera Title Order",
-                subtitle = cameraOrderPreview.ifBlank { "Add your camera notification titles" },
+                title = "Device Title Order",
+                subtitle = cameraOrderPreview.ifBlank { "Add your device notification titles" },
                 isComplete = cameraOrderPreview.isNotBlank(),
                 actionLabel = "Edit",
                 onAction = onGoToRules

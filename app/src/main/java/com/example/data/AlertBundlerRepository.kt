@@ -18,8 +18,8 @@ class AlertBundlerRepository(
     val dismissedBundles: Flow<List<BundleWithEvents>> = bundleDao.observeDismissedBundles()
 
     /**
-     * Seeds only configuration defaults (camera title order and starter app rules).
-     * Never inserts fictitious camera events so first launch opens completely clean.
+     * Seeds only configuration defaults (device title order and starter app rules).
+     * Never inserts fictitious events so first launch opens completely clean.
      */
     suspend fun ensureSeeded() {
         if (priorityDao.countPriorities() == 0) {
@@ -69,7 +69,7 @@ class AlertBundlerRepository(
         )
     )
 
-    // --- Camera Title Priority CRUD & Reordering ---
+    // --- Device Title Priority CRUD & Reordering ---
 
     suspend fun addCameraTitle(title: String): Boolean {
         val cleaned = title.trim()
@@ -206,7 +206,7 @@ class AlertBundlerRepository(
                 accentHex = rule.accentHex,
                 title = titleHint.ifBlank { "${rule.appName} Motion Burst" },
                 movementSummary = "Collecting alerts within ${rule.windowSeconds}s window…",
-                selectionRationale = "Choosing highest-priority camera title as alerts arrive…",
+                selectionRationale = "Choosing highest-priority device title as alerts arrive…",
                 status = BundleStatus.COLLECTING,
                 windowSeconds = rule.windowSeconds,
                 windowEndsAtMillis = nowMillis + rule.windowSeconds * 1000L,
