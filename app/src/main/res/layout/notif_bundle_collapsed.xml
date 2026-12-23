@@ -6,10 +6,10 @@
     android:background="@drawable/bg_notif_card"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingLeft="10dp"
-    android:paddingTop="6dp"
+    android:paddingLeft="8dp"
+    android:paddingTop="4dp"
     android:paddingRight="10dp"
-    android:paddingBottom="6dp">
+    android:paddingBottom="4dp">
 
     <LinearLayout
         android:id="@+id/notif_header"
@@ -21,8 +21,8 @@
 
         <ImageView
             android:id="@+id/notif_cover_thumb"
-            android:layout_width="88dp"
-            android:layout_height="88dp"
+            android:layout_width="112dp"
+            android:layout_height="72dp"
             android:background="@drawable/bg_notif_thumb_placeholder"
             android:contentDescription="@string/app_name"
             android:scaleType="centerCrop"
@@ -31,7 +31,7 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginLeft="12dp"
+            android:layout_marginLeft="10dp"
             android:layout_marginRight="8dp"
             android:layout_weight="1"
             android:orientation="vertical">
@@ -43,7 +43,7 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#FFF2F2F2"
-                android:textSize="13.5sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -54,7 +54,7 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#FFC4C7C5"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -64,10 +64,10 @@
         android:layout_height="wrap_content"
         android:background="@drawable/bg_notif_pill_cyan"
         android:gravity="center"
-        android:minWidth="62dp"
-        android:paddingLeft="10dp"
+        android:minWidth="58dp"
+        android:paddingLeft="9dp"
         android:paddingTop="7dp"
-        android:paddingRight="10dp"
+        android:paddingRight="9dp"
         android:paddingBottom="7dp"
         android:text="Expand"
         android:textColor="#FFE3E3E3"

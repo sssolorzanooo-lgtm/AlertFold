@@ -32,7 +32,7 @@ const val EXTRA_BUNDLE_ID = "extra_bundle_id"
 
 private const val MAX_EXPANDED_ROWS = 4
 private const val ROW_THUMB_MAX_PX = 144
-private const val COVER_THUMB_MAX_PX = 320
+private const val COVER_THUMB_MAX_PX = 400
 
 class LocalNotificationPublisher(private val context: Context) {
 
