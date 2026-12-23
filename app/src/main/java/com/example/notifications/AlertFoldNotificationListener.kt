@@ -43,6 +43,7 @@ class AlertFoldNotificationListener : NotificationListenerService() {
     private val pendingPackages = ConcurrentHashMap<String, String>()
     private val windowFinalizeJobs = ConcurrentHashMap<String, Job>()
     private val bundleMutex = Mutex()
+    private val postedBundleIds = ConcurrentHashMap.newKeySet<String>()
 
     private lateinit var repository: AlertBundlerRepository
     private lateinit var prefsRepository: UserPreferencesRepository
@@ -221,9 +222,13 @@ class AlertFoldNotificationListener : NotificationListenerService() {
             "Captured alert into bundle=${updatedBundle.bundle.id} count=${updatedBundle.events.size} windowEnds=${updatedBundle.bundle.windowEndsAtMillis}"
         )
 
-        // Schedule window finalization if not already scheduled for this bundle.
-        // Do NOT dismiss originals yet — wait until all alerts in the window are bundled
-        // and the EufyAlert summary notification is confirmed posted to the drawer.
+        // Publish/update the summarized notification IMMEDIATELY once minEventsToBundle (default 2+)
+        // alerts have settled in this bundle, and only dismiss original notifications AFTER the
+        // summary notification is confirmed posted to the drawer.
+        maybePublishAndDismiss(updatedBundle.bundle.id)
+
+        // Still schedule window finalization to mark the bundle READY (and catch single-alert
+        // rules or any bundle whose notification couldn't post until later).
         ensureWindowFinalizerScheduled(
             bundleId = updatedBundle.bundle.id,
             sourcePkg = sourcePkg,
@@ -234,6 +239,8 @@ class AlertFoldNotificationListener : NotificationListenerService() {
     private suspend fun rescheduleOpenBundles() {
         val openBundles = runCatching { repository.getCollectingBundlesSnapshot() }.getOrDefault(emptyList())
         openBundles.forEach { item ->
+            // If an open bundle already reached the threshold while the service restarted, post it now.
+            maybePublishAndDismiss(item.bundle.id)
             ensureWindowFinalizerScheduled(
                 bundleId = item.bundle.id,
                 sourcePkg = item.bundle.packageName,
@@ -281,33 +288,34 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         }
     }
 
-    private suspend fun finalizeBundleAndNotify(bundleId: String) {
-        val finalized = bundleMutex.withLock {
-            val current = repository.getBundleWithEvents(bundleId) ?: return@withLock null
-            // Skip if user already manually folded or dismissed this bundle.
-            if (current.bundle.status != BundleStatus.COLLECTING) return@withLock null
-            repository.finalizeBundle(bundleId)
+    private suspend fun maybePublishAndDismiss(bundleId: String) {
+        val current = bundleMutex.withLock {
+            repository.getBundleWithEvents(bundleId)
         } ?: return
-
-        val rule = repository.getRule(finalized.bundle.ruleId)
+        val rule = repository.getRule(current.bundle.ruleId)
         val prefs = prefsRepository.preferences.first()
         val minNeeded = rule?.minEventsToBundle?.coerceAtLeast(1) ?: 2
         val autoNotifyRule = rule?.autoNotify ?: true
 
         val shouldPostSummary = autoNotifyRule &&
             prefs.autoNotifyEnabled &&
-            finalized.events.size >= minNeeded
+            current.events.size >= minNeeded
 
         if (!shouldPostSummary) {
             Log.i(
                 TAG,
-                "Bundle $bundleId finished with ${finalized.events.size} alert(s) (needs $minNeeded, autoNotifyRule=$autoNotifyRule, global=${prefs.autoNotifyEnabled}); keeping original notification(s) in drawer."
+                "Bundle $bundleId has ${current.events.size} alert(s) (needs $minNeeded, autoNotifyRule=$autoNotifyRule, global=${prefs.autoNotifyEnabled}); keeping original notification(s) visible."
             )
             return
         }
 
-        val posted = notificationPublisher.publishBundleNotification(finalized)
+        val isUpdate = !postedBundleIds.add(bundleId)
+        val posted = notificationPublisher.publishBundleNotification(
+            item = current,
+            silentUpdate = isUpdate
+        )
         if (!posted) {
+            if (!isUpdate) postedBundleIds.remove(bundleId)
             Log.w(
                 TAG,
                 "Bundle $bundleId summary was NOT posted (${notificationPublisher.getBlockReason() ?: "unknown"}); keeping original notification(s) visible."
@@ -318,9 +326,21 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         if (prefs.autoDismissOriginals) {
             // Brief grace pause so the summary notification is firmly in the shade before clearing originals.
             delay(POST_SETTLE_GRACE_MS)
-            val sourceKeys = finalized.events.map { it.sourceKey }.filter { it.isNotBlank() }.distinct()
+            val sourceKeys = current.events.map { it.sourceKey }.filter { it.isNotBlank() }.distinct()
             dismissSourceKeys(sourceKeys)
         }
+    }
+
+    private suspend fun finalizeBundleAndNotify(bundleId: String) {
+        val finalized = bundleMutex.withLock {
+            val current = repository.getBundleWithEvents(bundleId) ?: return@withLock null
+            // Skip if user already manually folded or dismissed this bundle.
+            if (current.bundle.status != BundleStatus.COLLECTING) return@withLock null
+            repository.finalizeBundle(bundleId)
+        } ?: return
+
+        maybePublishAndDismiss(finalized.bundle.id)
+        postedBundleIds.remove(bundleId)
     }
 
     private fun dismissSourceKeys(sourceKeys: List<String>) {

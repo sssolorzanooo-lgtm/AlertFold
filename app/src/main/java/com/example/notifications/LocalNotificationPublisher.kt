@@ -30,8 +30,8 @@ const val CHANNEL_BUNDLED_ALERTS = "bundled_camera_alerts"
 const val EXTRA_BUNDLE_ID = "extra_bundle_id"
 
 private const val MAX_OTHER_ROWS = 4
-private const val ROW_THUMB_MAX_PX = 160
-private const val COVER_THUMB_MAX_PX = 400
+private const val ROW_THUMB_MAX_PX = 128
+private const val COVER_THUMB_MAX_PX = 300
 private const val LEGACY_GROUP_KEY_PREFIX = "eufyalert_bundle_"
 
 class LocalNotificationPublisher(private val context: Context) {
@@ -294,7 +294,6 @@ class LocalNotificationPublisher(private val context: Context) {
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))
             .setContentTitle(summaryTitle)
             .setContentText(routeText)
-            .setLargeIcon(coverThumb)
             .setWhen(receivedAtMillis)
             .setShowWhen(true)
             .setPriority(
@@ -310,12 +309,28 @@ class LocalNotificationPublisher(private val context: Context) {
             .setCustomBigContentView(expandedViews)
             .setCustomHeadsUpContentView(collapsedViews)
 
+        val fallbackStyle: NotificationCompat.Style = if (coverThumb != null) {
+            NotificationCompat.BigPictureStyle()
+                .bigPicture(coverThumb)
+                .bigLargeIcon(null as Bitmap?)
+                .setBigContentTitle(summaryTitle)
+                .setSummaryText(routeText)
+        } else {
+            NotificationCompat.InboxStyle()
+                .setBigContentTitle(summaryTitle)
+                .setSummaryText(routeText)
+                .also { inbox ->
+                    events.forEach { ev ->
+                        inbox.addLine("${ev.cameraZone}: ${ev.caption}")
+                    }
+                }
+        }
+
         val fallbackBuilder = NotificationCompat.Builder(context, CHANNEL_BUNDLED_ALERTS)
             .setSmallIcon(R.drawable.ic_stat_alertfold)
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))
             .setContentTitle(summaryTitle)
             .setContentText(routeText)
-            .setLargeIcon(coverThumb)
             .setWhen(receivedAtMillis)
             .setShowWhen(true)
             .setPriority(
@@ -327,13 +342,7 @@ class LocalNotificationPublisher(private val context: Context) {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(false)
             .setContentIntent(winnerPendingIntent)
-            .setStyle(
-                NotificationCompat.BigPictureStyle()
-                    .bigPicture(coverThumb)
-                    .bigLargeIcon(null as Bitmap?)
-                    .setBigContentTitle(summaryTitle)
-                    .setSummaryText(routeText)
-            )
+            .setStyle(fallbackStyle)
             .addAction(
                 0,
                 context.getString(R.string.notif_action_view_timeline),
