@@ -40,10 +40,10 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,10 +57,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,10 +122,50 @@ fun BundlesScreen(
     onInspectEvent: (bundleId: String, event: CameraEventEntity) -> Unit,
     onOpenEvent: (event: CameraEventEntity, fallbackPackageName: String, appName: String) -> Unit,
     onGoToRules: () -> Unit,
-    onGoToSimulate: () -> Unit,
+    onClearAllBundles: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val amberGlow = SignalAmber.copy(alpha = 0.14f)
+    var showClearDialog by remember { mutableStateOf(false) }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            containerColor = SlateSurface,
+            title = {
+                Text(
+                    text = "Clear all bundles?",
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
+            text = {
+                Text(
+                    text = "This removes all ${bundles.size} bundle${if (bundles.size == 1) "" else "s"} from this tab, clears their notifications, and deletes saved thumbnails to free up storage.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearDialog = false
+                        onClearAllBundles()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AlertCoral,
+                        contentColor = ObsidianCanvas
+                    ),
+                    modifier = Modifier.testTag("confirm_clear_bundles_button")
+                ) {
+                    Text("Clear")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -148,7 +192,7 @@ fun BundlesScreen(
                 totalAlertsFolded = totalAlertsFolded,
                 notificationsSaved = notificationsSaved,
                 activeSimulation = activeSimulation,
-                onGoToSimulate = onGoToSimulate
+                onRequestClear = { showClearDialog = true }
             )
         }
 
@@ -236,7 +280,7 @@ private fun BundlesHeader(
     totalAlertsFolded: Int,
     notificationsSaved: Int,
     activeSimulation: ActiveSimulationState?,
-    onGoToSimulate: () -> Unit
+    onRequestClear: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Spacer(modifier = Modifier.height(6.dp))
@@ -286,25 +330,30 @@ private fun BundlesHeader(
                 )
             }
 
-            Button(
-                onClick = onGoToSimulate,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SignalAmber,
-                    contentColor = ObsidianCanvas
-                ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("header_simulate_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(text = "Test", style = MaterialTheme.typography.labelLarge)
+            if (bundleCount > 0) {
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onRequestClear,
+                    border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.5f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("header_clear_bundles_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteSweep,
+                        contentDescription = "Clear all bundles",
+                        tint = AlertCoral,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Clear",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AlertCoral
+                    )
+                }
             }
         }
 
@@ -429,13 +478,47 @@ private fun AlertBundleCard(
 ) {
     val bundle = item.bundle
     val events = item.sortedEvents
+    val waves = item.eventWaves()
     val best = item.bestEvent
     val appAccent = Color(bundle.accentHex)
     val isCollecting = bundle.status == BundleStatus.COLLECTING
+    val isExtending = bundle.status == BundleStatus.READY && bundle.extendUntilMillis > nowMillis
+    val latestEventMillis = events.maxOfOrNull { it.capturedAtMillis } ?: bundle.updatedAtMillis
+    val isRinging = best != null && com.example.data.CameraPriorityMatcher.isRingingEvent(best)
     val borderColor = when {
         isCollecting -> SignalAmber.copy(alpha = 0.65f)
+        isRinging -> SignalAmber.copy(alpha = 0.55f)
         bundle.isExpanded -> appAccent.copy(alpha = 0.45f)
+        isExtending -> ClearEmerald.copy(alpha = 0.4f)
         else -> SteelBorder
+    }
+
+    val (badgeText, badgeColor, badgeIcon) = when {
+        isCollecting -> Triple(
+            stringResource(R.string.badge_collecting),
+            SignalAmber,
+            Icons.Rounded.NotificationsActive
+        )
+        bundle.isManualCover -> Triple(
+            stringResource(R.string.badge_manual_cover),
+            SignalAmber,
+            Icons.Rounded.PushPin
+        )
+        best != null && com.example.data.CameraPriorityMatcher.isRingingEvent(best) -> Triple(
+            com.example.data.CameraPriorityMatcher.formatEventLabel(best),
+            SignalAmber,
+            Icons.Rounded.NotificationsActive
+        )
+        best != null && best.priorityRank > 0 -> Triple(
+            com.example.data.CameraPriorityMatcher.formatEventLabel(best),
+            ClearEmerald,
+            Icons.Rounded.FormatListNumbered
+        )
+        else -> Triple(
+            best?.cameraZone ?: "Latest",
+            SignalAmber,
+            Icons.Rounded.NotificationsActive
+        )
     }
 
     val chevronRotation by animateFloatAsState(
@@ -451,134 +534,49 @@ private fun AlertBundleCard(
         modifier = Modifier
             .fillMaxWidth()
             .border(1.dp, borderColor, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(20.dp))
             .testTag("bundle_card_${bundle.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Hero winning thumbnail selected by device title priority order
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clickable(enabled = best != null) {
-                        best?.let { onInspectEvent(it) }
-                    }
-            ) {
-                CameraThumbnail(
-                    imageRef = best?.imageRef.orEmpty(),
-                    contentDescription = best?.let { "${it.cameraZone} thumbnail" } ?: bundle.title,
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to ObsidianCanvas.copy(alpha = 0.55f),
-                                0.32f to Color.Transparent,
-                                0.58f to Color.Transparent,
-                                1.0f to ObsidianCanvas.copy(alpha = 0.9f)
-                            )
-                        )
-                )
-
-                // Source app icon badge
-                Surface(
-                    color = ObsidianCanvas.copy(alpha = 0.78f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp)
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(start = 5.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
-                    ) {
-                        AppIconBadge(
-                            iconKey = bundle.iconKey,
-                            accentColor = appAccent,
-                            size = 24.dp,
-                            showBorder = false
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = bundle.appName,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-
-                // Winning device title priority badge
-                val (badgeText, badgeColor, badgeIcon) = when {
-                    isCollecting -> Triple(
-                        stringResource(R.string.badge_collecting),
-                        SignalAmber,
-                        Icons.Rounded.NotificationsActive
-                    )
-                    bundle.isManualCover -> Triple(
-                        stringResource(R.string.badge_manual_cover),
-                        SignalAmber,
-                        Icons.Rounded.PushPin
-                    )
-                    best != null && com.example.data.CameraPriorityMatcher.isRingingEvent(best) -> Triple(
-                        com.example.data.CameraPriorityMatcher.formatEventLabel(best),
-                        SignalAmber,
-                        Icons.Rounded.NotificationsActive
-                    )
-                    best != null && best.priorityRank > 0 -> Triple(
-                        com.example.data.CameraPriorityMatcher.formatEventLabel(best),
-                        ClearEmerald,
-                        Icons.Rounded.FormatListNumbered
-                    )
-                    else -> Triple(
-                        best?.cameraZone ?: "Latest",
-                        SignalAmber,
-                        Icons.Rounded.NotificationsActive
-                    )
-                }
-
-                Surface(
-                    color = badgeColor.copy(alpha = 0.92f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                    ) {
-                        Icon(
-                            imageVector = badgeIcon,
-                            contentDescription = null,
-                            tint = ObsidianCanvas,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = badgeText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ObsidianCanvas,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
+            // Compact collapsible summary header (shown when collapsed — default state).
+            if (!bundle.isExpanded) {
                 Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
+                        .clickable { onToggleExpand() }
+                        .padding(12.dp)
+                        .testTag("expand_bundle_${bundle.id}")
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .width(108.dp)
+                            .height(70.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(
+                                1.dp,
+                                if (isRinging) SignalAmber.copy(alpha = 0.7f) else SteelBorder,
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable(enabled = best != null) {
+                                best?.let { onInspectEvent(it) }
+                            }
+                    ) {
+                        CameraThumbnail(
+                            imageRef = best?.imageRef.orEmpty(),
+                            contentDescription = best?.let { "${it.cameraZone} thumbnail" } ?: bundle.title,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = bundle.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isRinging) SignalAmber else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -586,221 +584,417 @@ private fun AlertBundleCard(
                         if (subtitleText.isNotEmpty()) {
                             Text(
                                 text = subtitleText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = if (isCollecting) AmberContainer else ElevatedContainer,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                val spanLabel = if (isCollecting) {
+                                    "Collecting"
+                                } else {
+                                    "${events.size} alerts"
+                                }
+                                Text(
+                                    text = spanLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isCollecting) SignalAmber else ClearEmerald,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = formatRelativeTime(latestEventMillis, nowMillis),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.82f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                        if (isExtending) {
+                            val remainSec = ((bundle.extendUntilMillis - nowMillis) / 1000L).toInt().coerceAtLeast(0)
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "Open for follow-ups · ${formatWindowDuration(remainSec)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalAmber,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        color = ObsidianCanvas.copy(alpha = 0.82f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.border(
-                            1.dp,
-                            Color.White.copy(alpha = 0.16f),
-                            RoundedCornerShape(10.dp)
-                        )
-                    ) {
-                        val spanLabel = if (item.spanSeconds > 0) " · ${item.spanSeconds}s" else ""
-                        Text(
-                            text = "${events.size} alerts$spanLabel",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SignalAmber,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
 
-            // Summary body
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = formatRelativeTime(bundle.updatedAtMillis, nowMillis),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (best != null && best.priorityRank > 0) {
-                        PriorityPill(
-                            label = "Cover: ${best.matchLabel}",
-                            accent = ClearEmerald
-                        )
-                    }
-                }
+                    Spacer(modifier = Modifier.width(4.dp))
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = bundle.movementSummary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Spacer(modifier = Modifier.height(5.dp))
-
-                Text(
-                    text = bundle.selectionRationale,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (isCollecting) {
-                    val remainingSec = ((bundle.windowEndsAtMillis - nowMillis) / 1000L)
-                        .toInt()
-                        .coerceAtLeast(0)
-                    val progress = 1f - (remainingSec.toFloat() / bundle.windowSeconds.coerceAtLeast(1))
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Window closes in ${formatWindowDuration(remainingSec)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SignalAmber
-                        )
-                        Text(
-                            text = "${events.size} queued",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(5.dp))
-                    LinearProgressIndicator(
-                        progress = { progress.coerceIn(0f, 1f) },
-                        color = SignalAmber,
-                        trackColor = ElevatedContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(CircleShape)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = onOpenApp,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AmberContainer,
-                            contentColor = SignalAmber
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("open_app_${bundle.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.action_open_app),
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onReapplyPriority,
-                        border = BorderStroke(1.dp, SteelBorder),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("reapply_priority_${bundle.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FormatListNumbered,
-                            contentDescription = null,
-                            tint = SignalAmber,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = if (isCollecting) {
-                                stringResource(R.string.action_summarize_now)
-                            } else {
-                                stringResource(R.string.action_reapply_priority)
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                HorizontalDivider(color = SteelBorder)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onToggleExpand() }
-                        .padding(horizontal = 4.dp)
-                        .testTag("expand_timeline_${bundle.id}"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (bundle.isExpanded) {
-                            stringResource(R.string.action_collapse_timeline)
-                        } else {
-                            "${stringResource(R.string.action_expand_timeline)} (${events.size} alerts)"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = SignalAmber
-                    )
                     Icon(
                         imageVector = Icons.Rounded.ExpandMore,
-                        contentDescription = if (bundle.isExpanded) "Collapse timeline" else "Expand timeline",
+                        contentDescription = "Expand bundle",
                         tint = SignalAmber,
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(24.dp)
                             .rotate(chevronRotation)
                     )
                 }
+            }
 
-                AnimatedVisibility(
-                    visible = bundle.isExpanded,
-                    enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                    exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
-                ) {
+            AnimatedVisibility(
+                visible = bundle.isExpanded,
+                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Hero winning thumbnail selected by device title priority order (tap header bar to collapse)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clickable(enabled = best != null) {
+                                best?.let { onInspectEvent(it) }
+                            }
+                    ) {
+                        CameraThumbnail(
+                            imageRef = best?.imageRef.orEmpty(),
+                            contentDescription = best?.let { "${it.cameraZone} thumbnail" } ?: bundle.title,
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to ObsidianCanvas.copy(alpha = 0.55f),
+                                        0.32f to Color.Transparent,
+                                        0.58f to Color.Transparent,
+                                        1.0f to ObsidianCanvas.copy(alpha = 0.9f)
+                                    )
+                                )
+                        )
+
+                        // Source app icon badge
+                        Surface(
+                            color = ObsidianCanvas.copy(alpha = 0.78f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(12.dp)
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 5.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+                            ) {
+                                AppIconBadge(
+                                    iconKey = bundle.iconKey,
+                                    accentColor = appAccent,
+                                    size = 24.dp,
+                                    showBorder = false
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = bundle.appName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        // Winning device title priority badge
+                        Surface(
+                            color = badgeColor.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = badgeIcon,
+                                    contentDescription = null,
+                                    tint = ObsidianCanvas,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ObsidianCanvas,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bundle.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val subtitleText = best?.caption?.trim().orEmpty()
+                                if (subtitleText.isNotEmpty()) {
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.82f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                color = ObsidianCanvas.copy(alpha = 0.82f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    Color.White.copy(alpha = 0.16f),
+                                    RoundedCornerShape(10.dp)
+                                )
+                            ) {
+                                val spanLabel = if (item.spanSeconds > 0) " · ${item.spanSeconds}s" else ""
+                                Text(
+                                    text = "${events.size} alerts$spanLabel",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SignalAmber,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Summary body
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 6.dp, bottom = 4.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
-                        events.forEachIndexed { index, event ->
-                            TimelineEventRow(
-                                event = event,
-                                isBest = event.id == best?.id,
-                                isManual = bundle.isManualCover && event.id == best?.id,
-                                isFirst = index == 0,
-                                isLast = index == events.lastIndex,
-                                onOpenEvent = { onOpenEvent(event) },
-                                onInspectThumbnail = { onInspectEvent(event) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = formatRelativeTime(latestEventMillis, nowMillis),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (best != null && best.priorityRank > 0) {
+                                PriorityPill(
+                                    label = "Cover: ${best.matchLabel}",
+                                    accent = if (isRinging) SignalAmber else ClearEmerald
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Text(
+                            text = bundle.movementSummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+
+                        Spacer(modifier = Modifier.height(5.dp))
+
+                        Text(
+                            text = bundle.selectionRationale,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (isCollecting) {
+                            val remainingSec = ((bundle.windowEndsAtMillis - nowMillis) / 1000L)
+                                .toInt()
+                                .coerceAtLeast(0)
+                            val progress = 1f - (remainingSec.toFloat() / bundle.windowSeconds.coerceAtLeast(1))
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Window closes in ${formatWindowDuration(remainingSec)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SignalAmber
+                                )
+                                Text(
+                                    text = "${events.size} queued",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(5.dp))
+                            LinearProgressIndicator(
+                                progress = { progress.coerceIn(0f, 1f) },
+                                color = SignalAmber,
+                                trackColor = ElevatedContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                            )
+                        } else if (isExtending) {
+                            val remainSec = ((bundle.extendUntilMillis - nowMillis) / 1000L)
+                                .toInt()
+                                .coerceAtLeast(0)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Follow-up alerts stay in this bundle for ${formatWindowDuration(remainSec)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalAmber
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = onOpenApp,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AmberContainer,
+                                    contentColor = SignalAmber
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("open_app_${bundle.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.action_open_app),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onReapplyPriority,
+                                border = BorderStroke(1.dp, SteelBorder),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("reapply_priority_${bundle.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FormatListNumbered,
+                                    contentDescription = null,
+                                    tint = SignalAmber,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (isCollecting) {
+                                        stringResource(R.string.action_summarize_now)
+                                    } else {
+                                        stringResource(R.string.action_reapply_priority)
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = SteelBorder)
+
+                        // Wave-sorted timeline (latest wave by Device Order on top, then older waves)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp, bottom = 4.dp)
+                        ) {
+                            val showWaveHeaders = waves.size >= 2
+                            waves.forEachIndexed { waveIdx, wave ->
+                                if (showWaveHeaders) {
+                                    if (waveIdx > 0) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
+                                    val waveLabel = if (waveIdx == 0) {
+                                        "Latest wave · ${formatExactTime(wave.latestAtMillis)}"
+                                    } else {
+                                        "Earlier wave · ${formatExactTime(wave.latestAtMillis)}"
+                                    }
+                                    Text(
+                                        text = waveLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (waveIdx == 0) SignalAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    )
+                                }
+                                wave.events.forEachIndexed { evIdx, event ->
+                                    TimelineEventRow(
+                                        event = event,
+                                        isBest = event.id == best?.id,
+                                        isManual = bundle.isManualCover && event.id == best?.id,
+                                        isFirst = evIdx == 0,
+                                        isLast = evIdx == wave.events.lastIndex,
+                                        onOpenEvent = { onOpenEvent(event) },
+                                        onInspectThumbnail = { onInspectEvent(event) }
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = SteelBorder)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onToggleExpand() }
+                                .padding(horizontal = 4.dp)
+                                .testTag("expand_timeline_${bundle.id}"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Collapse bundle",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = SignalAmber
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = "Collapse bundle",
+                                tint = SignalAmber,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .rotate(chevronRotation)
                             )
                         }
                     }

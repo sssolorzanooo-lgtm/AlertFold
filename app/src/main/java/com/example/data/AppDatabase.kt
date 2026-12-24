@@ -106,6 +106,9 @@ interface AlertBundleDao {
     @Query("SELECT * FROM alert_bundles WHERE ruleId = :ruleId AND status = 'COLLECTING' AND windowEndsAtMillis > :nowMillis ORDER BY updatedAtMillis DESC LIMIT 1")
     suspend fun findOpenCollectingBundle(ruleId: String, nowMillis: Long): AlertBundleEntity?
 
+    @Query("SELECT * FROM alert_bundles WHERE ruleId = :ruleId AND status = 'READY' AND extendUntilMillis > :nowMillis ORDER BY updatedAtMillis DESC LIMIT 1")
+    suspend fun findExtendableBundle(ruleId: String, nowMillis: Long): AlertBundleEntity?
+
     @Transaction
     @Query("SELECT * FROM alert_bundles WHERE status = 'COLLECTING' ORDER BY windowEndsAtMillis ASC")
     suspend fun getCollectingBundlesSnapshot(): List<BundleWithEvents>
@@ -125,11 +128,43 @@ interface AlertBundleDao {
     @Query("UPDATE alert_bundles SET isShadeExpanded = :expanded WHERE id = :bundleId")
     suspend fun setShadeExpanded(bundleId: String, expanded: Boolean)
 
+    @Query("UPDATE alert_bundles SET extendUntilMillis = :extendUntilMillis WHERE id = :bundleId")
+    suspend fun setExtendUntil(bundleId: String, extendUntilMillis: Long)
+
+    @Query("UPDATE alert_bundles SET extendUntilMillis = 0 WHERE notificationId = :notificationId")
+    suspend fun closeExtendWindowByNotificationId(notificationId: Int)
+
+    @Query("UPDATE alert_bundles SET status = 'DISMISSED', extendUntilMillis = 0, updatedAtMillis = :updatedAtMillis WHERE id = :bundleId")
+    suspend fun dismissBundleAndCloseExtend(bundleId: String, updatedAtMillis: Long = System.currentTimeMillis())
+
     @Query("UPDATE alert_bundles SET status = :status, updatedAtMillis = :updatedAtMillis WHERE id = :bundleId")
     suspend fun setStatus(bundleId: String, status: BundleStatus, updatedAtMillis: Long = System.currentTimeMillis())
 
     @Query("DELETE FROM alert_bundles WHERE status = 'DISMISSED'")
     suspend fun deleteDismissedBundles()
+
+    @Query("DELETE FROM alert_bundles WHERE status != 'DISMISSED'")
+    suspend fun deleteAllActiveBundles()
+
+    @Query(
+        """
+        DELETE FROM alert_bundles
+        WHERE status != 'COLLECTING'
+          AND updatedAtMillis < :cutoffMillis
+          AND extendUntilMillis <= :nowMillis
+        """
+    )
+    suspend fun deleteBundlesOlderThan(cutoffMillis: Long, nowMillis: Long): Int
+
+    @Query(
+        """
+        SELECT notificationId FROM alert_bundles
+        WHERE status != 'COLLECTING'
+          AND updatedAtMillis < :cutoffMillis
+          AND extendUntilMillis <= :nowMillis
+        """
+    )
+    suspend fun getNotificationIdsOlderThan(cutoffMillis: Long, nowMillis: Long): List<Int>
 }
 
 @Dao
@@ -154,8 +189,10 @@ interface CameraEventDao {
         SELECT e.* FROM camera_events e
         INNER JOIN alert_bundles b ON b.id = e.bundleId
         WHERE e.sourceKey = :sourceKey
-          AND b.status = 'COLLECTING'
-          AND b.windowEndsAtMillis > :nowMillis
+          AND (
+              (b.status = 'COLLECTING' AND b.windowEndsAtMillis > :nowMillis)
+              OR (b.status = 'READY' AND b.extendUntilMillis > :nowMillis)
+          )
         ORDER BY e.capturedAtMillis DESC
         LIMIT 1
         """
@@ -182,7 +219,7 @@ interface CameraEventDao {
         AlertBundleEntity::class,
         CameraEventEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 @TypeConverters(AlertFoldConverters::class)

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -145,6 +146,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             repository.ensureSeeded()
+            val retentionDays = prefsRepository.preferences.first().autoDeleteDays
+            pruneExpiredBundlesInternal(retentionDays, notifyUser = false)
         }
         viewModelScope.launch {
             while (true) {
@@ -451,6 +454,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setContinueBundleWindowSeconds(seconds: Int) {
+        viewModelScope.launch {
+            val snapped = ((seconds.coerceIn(60, 600) + 15) / 30) * 30
+            prefsRepository.setContinueBundleWindowSeconds(snapped.coerceIn(60, 600))
+        }
+    }
+
     fun setAutoNotifyEnabled(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepository.setAutoNotifyEnabled(enabled)
@@ -485,6 +495,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val reason = notificationPublisher.getBlockReason() ?: "Allow notification permission first."
                 _toasts.tryEmit(UiToast.Info("Preview blocked: $reason."))
+            }
+        }
+    }
+
+    fun setAutoDeleteDays(days: Int) {
+        viewModelScope.launch {
+            prefsRepository.setAutoDeleteDays(days)
+            pruneExpiredBundlesInternal(days, notifyUser = true)
+        }
+    }
+
+    fun clearAllBundles() {
+        viewModelScope.launch {
+            val removedIds = repository.clearActiveBundles()
+            removedIds.forEach { notificationPublisher.cancelBundleNotification(it) }
+            val remainingRefs = repository.getAllReferencedImageRefs()
+            ImageUtils.pruneUnusedThumbnails(getApplication(), remainingRefs)
+            com.example.notifications.EventActionVault.pruneTo(
+                activeEventIds = repository.getAllEventIds(),
+                activeSourceKeys = repository.getAllSourceKeys()
+            )
+            val label = if (removedIds.size == 1) "bundle" else "bundles"
+            _toasts.tryEmit(
+                UiToast.Info(
+                    if (removedIds.isEmpty()) "No bundles to clear." else "Cleared ${removedIds.size} $label."
+                )
+            )
+        }
+    }
+
+    private suspend fun pruneExpiredBundlesInternal(retentionDays: Int, notifyUser: Boolean) {
+        val removedIds = repository.pruneOldBundles(retentionDays)
+        if (removedIds.isNotEmpty()) {
+            removedIds.forEach { notificationPublisher.cancelBundleNotification(it) }
+            val remainingRefs = repository.getAllReferencedImageRefs()
+            ImageUtils.pruneUnusedThumbnails(getApplication(), remainingRefs)
+            com.example.notifications.EventActionVault.pruneTo(
+                activeEventIds = repository.getAllEventIds(),
+                activeSourceKeys = repository.getAllSourceKeys()
+            )
+            if (notifyUser) {
+                val label = if (removedIds.size == 1) "bundle" else "bundles"
+                _toasts.tryEmit(UiToast.Info("Auto-deleted ${removedIds.size} old $label."))
             }
         }
     }

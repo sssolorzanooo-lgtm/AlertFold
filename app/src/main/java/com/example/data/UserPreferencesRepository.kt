@@ -19,7 +19,9 @@ data class UserPreferences(
     val autoNotifyEnabled: Boolean = true,
     val hasRequestedNotificationPermission: Boolean = false,
     val thumbnailSettleSeconds: Int = 5,
-    val autoDismissOriginals: Boolean = true
+    val autoDismissOriginals: Boolean = true,
+    val continueBundleWindowSeconds: Int = 180,
+    val autoDeleteDays: Int = 7
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -29,6 +31,8 @@ class UserPreferencesRepository(private val context: Context) {
         val HAS_REQUESTED_NOTIF_PERM = booleanPreferencesKey("has_requested_notif_perm")
         val THUMBNAIL_SETTLE_SECONDS = intPreferencesKey("thumbnail_settle_seconds")
         val AUTO_DISMISS_ORIGINALS = booleanPreferencesKey("auto_dismiss_originals")
+        val CONTINUE_BUNDLE_WINDOW_SECONDS = intPreferencesKey("continue_bundle_window_seconds")
+        val AUTO_DELETE_DAYS = intPreferencesKey("auto_delete_days")
     }
 
     val preferences: Flow<UserPreferences> = context.alertFoldDataStore.data.map { prefs ->
@@ -37,7 +41,10 @@ class UserPreferencesRepository(private val context: Context) {
             autoNotifyEnabled = prefs[Keys.AUTO_NOTIFY_ENABLED] ?: true,
             hasRequestedNotificationPermission = prefs[Keys.HAS_REQUESTED_NOTIF_PERM] ?: false,
             thumbnailSettleSeconds = prefs[Keys.THUMBNAIL_SETTLE_SECONDS] ?: 5,
-            autoDismissOriginals = prefs[Keys.AUTO_DISMISS_ORIGINALS] ?: true
+            autoDismissOriginals = prefs[Keys.AUTO_DISMISS_ORIGINALS] ?: true,
+            continueBundleWindowSeconds = (prefs[Keys.CONTINUE_BUNDLE_WINDOW_SECONDS] ?: 180)
+                .coerceIn(60, 600),
+            autoDeleteDays = (prefs[Keys.AUTO_DELETE_DAYS] ?: 7).coerceAtLeast(0)
         )
     }
 
@@ -59,5 +66,18 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoDismissOriginals(enabled: Boolean) {
         context.alertFoldDataStore.edit { it[Keys.AUTO_DISMISS_ORIGINALS] = enabled }
+    }
+
+    suspend fun setContinueBundleWindowSeconds(seconds: Int) {
+        val snapped = ((seconds.coerceIn(60, 600) + 15) / 30) * 30
+        context.alertFoldDataStore.edit {
+            it[Keys.CONTINUE_BUNDLE_WINDOW_SECONDS] = snapped.coerceIn(60, 600)
+        }
+    }
+
+    suspend fun setAutoDeleteDays(days: Int) {
+        context.alertFoldDataStore.edit {
+            it[Keys.AUTO_DELETE_DAYS] = days.coerceAtLeast(0)
+        }
     }
 }

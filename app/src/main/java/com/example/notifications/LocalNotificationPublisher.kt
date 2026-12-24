@@ -32,7 +32,7 @@ const val EXTRA_BUNDLE_ID = "extra_bundle_id"
 
 private const val MAX_OTHER_ROWS = 4
 private const val ROW_THUMB_MAX_PX = 112
-private const val COVER_THUMB_MAX_PX = 256
+private const val COVER_THUMB_MAX_PX = 300
 private const val LEGACY_GROUP_KEY_PREFIX = "eufyalert_bundle_"
 
 class LocalNotificationPublisher(private val context: Context) {
@@ -188,7 +188,7 @@ class LocalNotificationPublisher(private val context: Context) {
         val winnerSubtitle = collapsedSubtitle
 
         val timeFmt = DateFormat.getTimeFormat(context)
-        val receivedAtMillis = events.lastOrNull()?.capturedAtMillis ?: bundle.updatedAtMillis
+        val receivedAtMillis = events.maxOfOrNull { it.capturedAtMillis } ?: bundle.updatedAtMillis
         val receivedTimeText = timeFmt.format(Date(receivedAtMillis))
 
         val coverThumb: Bitmap? = best?.takeIf { it.imageRef.isNotBlank() }?.let { ev ->
@@ -198,15 +198,10 @@ class LocalNotificationPublisher(private val context: Context) {
         }
 
         // Only place OTHER events in rows underneath since the winning event is already
-        // featured prominently as the large 112x72dp header thumbnail.
-        val otherEvents: List<CameraEventEntity> = (if (best != null) {
-            events.filterNot { it.id == best.id }
-        } else {
-            events
-        }).sortedWith(
-            compareBy<CameraEventEntity> { if (it.priorityRank > 0) it.priorityRank else Int.MAX_VALUE }
-                .thenByDescending { it.capturedAtMillis }
-        )
+        // featured prominently as the large 146x94dp header thumbnail.
+        // Ordered by latest activity wave first (sorted by Device Order inside each wave),
+        // then older waves underneath—never grouping old and new alerts of the same camera together.
+        val otherEvents: List<CameraEventEntity> = item.waveSortedOtherEvents()
 
         val hasOverflow = otherEvents.size > MAX_OTHER_ROWS
         val maxVisibleRows = if (hasOverflow) MAX_OTHER_ROWS - 1 else MAX_OTHER_ROWS

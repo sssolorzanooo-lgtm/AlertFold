@@ -8,7 +8,8 @@ import kotlin.math.abs
 data class LiveCaptureResult(
     val bundle: BundleWithEvents,
     val eventId: String,
-    val isUpdate: Boolean
+    val isUpdate: Boolean,
+    val wasExtended: Boolean = false
 )
 
 /**
@@ -304,7 +305,7 @@ class AlertBundlerRepository(
                 windowEndsAtMillis = nowMillis + rule.windowSeconds * 1000L,
                 startedAtMillis = nowMillis,
                 updatedAtMillis = nowMillis,
-                isExpanded = true,
+                isExpanded = false,
                 notificationId = safeNotificationId(newId)
             ).also { bundleDao.upsertBundle(it) }
         }
@@ -353,9 +354,11 @@ class AlertBundlerRepository(
         searchText: String,
         imageRef: String,
         postedAtMillis: Long,
-        sameAlertWindowMs: Long = AlertUpdateMatcher.DEFAULT_UPDATE_WINDOW_MS
+        sameAlertWindowMs: Long = AlertUpdateMatcher.DEFAULT_UPDATE_WINDOW_MS,
+        continueWindowSeconds: Int = 180
     ): LiveCaptureResult {
         val nowMillis = System.currentTimeMillis()
+        val extendDurationMs = continueWindowSeconds.coerceIn(60, 600) * 1000L
         val effectiveTitle = title.ifBlank { rule.appName }
         val effectiveCaption = caption.ifBlank { "Notification captured" }
 
@@ -403,34 +406,50 @@ class AlertBundlerRepository(
                 return LiveCaptureResult(
                     bundle = updated,
                     eventId = existingEvent.id,
-                    isUpdate = true
+                    isUpdate = true,
+                    wasExtended = bundle.bundle.status == BundleStatus.READY
                 )
             }
         }
 
         val openBundle = bundleDao.findOpenCollectingBundle(rule.id, nowMillis)
-        val bundle = if (openBundle != null) {
-            openBundle.copy(updatedAtMillis = nowMillis).also { bundleDao.upsertBundle(it) }
-        } else {
-            val newId = "bundle_${UUID.randomUUID().toString().take(8)}"
-            AlertBundleEntity(
-                id = newId,
-                ruleId = rule.id,
-                appName = rule.appName,
-                packageName = rule.packageName,
-                iconKey = rule.iconKey,
-                accentHex = rule.accentHex,
-                title = "${rule.appName} Alert Bundle",
-                movementSummary = "Collecting alerts within ${rule.windowSeconds}s window…",
-                selectionRationale = "Choosing highest-priority device title as alerts arrive…",
-                status = BundleStatus.COLLECTING,
-                windowSeconds = rule.windowSeconds,
-                windowEndsAtMillis = nowMillis + rule.windowSeconds * 1000L,
-                startedAtMillis = postedAtMillis,
-                updatedAtMillis = nowMillis,
-                isExpanded = false,
-                notificationId = safeNotificationId(newId)
-            ).also { bundleDao.upsertBundle(it) }
+        val extendableBundle = if (openBundle == null) {
+            bundleDao.findExtendableBundle(rule.id, nowMillis)
+        } else null
+        val wasExtended = extendableBundle != null
+
+        val bundle = when {
+            openBundle != null -> {
+                openBundle.copy(updatedAtMillis = nowMillis).also { bundleDao.upsertBundle(it) }
+            }
+            extendableBundle != null -> {
+                extendableBundle.copy(
+                    updatedAtMillis = nowMillis,
+                    extendUntilMillis = nowMillis + extendDurationMs
+                ).also { bundleDao.upsertBundle(it) }
+            }
+            else -> {
+                val newId = "bundle_${UUID.randomUUID().toString().take(8)}"
+                AlertBundleEntity(
+                    id = newId,
+                    ruleId = rule.id,
+                    appName = rule.appName,
+                    packageName = rule.packageName,
+                    iconKey = rule.iconKey,
+                    accentHex = rule.accentHex,
+                    title = "${rule.appName} Alert Bundle",
+                    movementSummary = "Collecting alerts within ${rule.windowSeconds}s window…",
+                    selectionRationale = "Choosing highest-priority device title as alerts arrive…",
+                    status = BundleStatus.COLLECTING,
+                    windowSeconds = rule.windowSeconds,
+                    windowEndsAtMillis = nowMillis + rule.windowSeconds * 1000L,
+                    startedAtMillis = postedAtMillis,
+                    updatedAtMillis = nowMillis,
+                    isExpanded = false,
+                    notificationId = safeNotificationId(newId),
+                    extendUntilMillis = 0L
+                ).also { bundleDao.upsertBundle(it) }
+            }
         }
 
         val event = CameraEventEntity(
@@ -462,13 +481,19 @@ class AlertBundlerRepository(
                 bestEventId = sel.bestEventId,
                 movementSummary = sel.movementSummary,
                 selectionRationale = sel.selectionRationale,
-                updatedAtMillis = nowMillis
+                updatedAtMillis = nowMillis,
+                extendUntilMillis = if (wasExtended) {
+                    nowMillis + extendDurationMs
+                } else {
+                    updatedItem.bundle.extendUntilMillis
+                }
             )
         )
         return LiveCaptureResult(
             bundle = bundleDao.getBundleWithEvents(bundle.id)!!,
             eventId = event.id,
-            isUpdate = false
+            isUpdate = false,
+            wasExtended = wasExtended
         )
     }
 
@@ -476,9 +501,10 @@ class AlertBundlerRepository(
         bundleDao.getCollectingBundlesSnapshot()
 
     /**
-     * Marks a collecting bundle READY and re-runs device title priority across all collected events.
+     * Marks a collecting bundle READY, starts the sliding follow-up window (default 3 min),
+     * and re-runs device title priority across all collected events.
      */
-    suspend fun finalizeBundle(bundleId: String): BundleWithEvents? {
+    suspend fun finalizeBundle(bundleId: String, continueWindowSeconds: Int = 180): BundleWithEvents? {
         val item = bundleDao.getBundleWithEvents(bundleId) ?: return null
         if (item.events.isEmpty()) return item
         val rule = ruleDao.getRuleById(item.bundle.ruleId)
@@ -487,6 +513,8 @@ class AlertBundlerRepository(
         val sel = CameraPriorityMatcher.selectCover(item.sortedEvents, priorities, mode)
         eventDao.updateEvents(sel.updatedEvents)
 
+        val nowMillis = System.currentTimeMillis()
+        val extendDurationMs = continueWindowSeconds.coerceIn(60, 600) * 1000L
         val keepManual = item.bundle.isManualCover
         val resolvedBestId = if (keepManual) item.bundle.bestEventId else sel.bestEventId
         val winnerEvent = sel.updatedEvents.firstOrNull { it.id == resolvedBestId }
@@ -503,7 +531,8 @@ class AlertBundlerRepository(
                 } else {
                     sel.selectionRationale
                 },
-                updatedAtMillis = System.currentTimeMillis()
+                updatedAtMillis = nowMillis,
+                extendUntilMillis = nowMillis + extendDurationMs
             )
         )
         return bundleDao.getBundleWithEvents(bundleId)
@@ -557,8 +586,9 @@ class AlertBundlerRepository(
             startedAtMillis = nowMillis,
             updatedAtMillis = nowMillis + (rawEvents.size - 1).coerceAtLeast(0) * 4_000L,
             bestEventId = sel.bestEventId,
-            isExpanded = true,
-            notificationId = safeNotificationId(newId)
+            isExpanded = false,
+            notificationId = safeNotificationId(newId),
+            extendUntilMillis = 0L
         )
         bundleDao.upsertBundle(bundle)
         eventDao.insertEvents(sel.updatedEvents)
@@ -593,8 +623,13 @@ class AlertBundlerRepository(
         return bundleDao.getBundleWithEvents(bundleId)
     }
 
+    suspend fun closeExtendWindowForNotificationId(notificationId: Int) {
+        if (notificationId == 0) return
+        bundleDao.closeExtendWindowByNotificationId(notificationId)
+    }
+
     suspend fun dismissBundle(bundleId: String) {
-        bundleDao.setStatus(bundleId, BundleStatus.DISMISSED)
+        bundleDao.dismissBundleAndCloseExtend(bundleId)
     }
 
     suspend fun restoreBundle(bundleId: String) {
@@ -603,6 +638,23 @@ class AlertBundlerRepository(
 
     suspend fun clearDismissedHistory() {
         bundleDao.deleteDismissedBundles()
+    }
+
+    suspend fun clearActiveBundles(): List<Int> {
+        val activeIds = bundleDao.getActiveBundlesSnapshot().map { it.bundle.notificationId }
+        bundleDao.deleteAllActiveBundles()
+        return activeIds
+    }
+
+    suspend fun pruneOldBundles(retentionDays: Int): List<Int> {
+        if (retentionDays <= 0) return emptyList()
+        val nowMillis = System.currentTimeMillis()
+        val cutoffMillis = nowMillis - retentionDays.toLong() * 86_400_000L
+        val notifIds = bundleDao.getNotificationIdsOlderThan(cutoffMillis, nowMillis)
+        if (notifIds.isNotEmpty()) {
+            bundleDao.deleteBundlesOlderThan(cutoffMillis, nowMillis)
+        }
+        return notifIds
     }
 
     private fun safeNotificationId(bundleId: String): Int =

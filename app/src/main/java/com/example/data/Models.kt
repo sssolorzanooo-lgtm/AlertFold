@@ -79,7 +79,8 @@ data class AlertBundleEntity(
     val isManualCover: Boolean = false,
     val isExpanded: Boolean = false,
     val isShadeExpanded: Boolean = false,
-    val notificationId: Int = 0
+    val notificationId: Int = 0,
+    val extendUntilMillis: Long = 0L
 )
 
 @Entity(
@@ -135,7 +136,60 @@ data class BundleWithEvents(
             val zones = sortedEvents.map { it.cameraZone }.distinct()
             return zones.joinToString(" → ")
         }
+
+    /**
+     * Groups alerts into chronological burst waves (splitting whenever consecutive alerts
+     * are separated by more than the bundle's base window, minimum 60s), orders waves
+     * newest-first, and sorts events inside each wave by Device Order (Ringing first,
+     * lower rank number first, newest timestamp breaking ties).
+     */
+    fun eventWaves(waveGapMillis: Long = defaultWaveGapMillis()): List<EventWave> {
+        if (events.isEmpty()) return emptyList()
+        val gap = waveGapMillis.coerceAtLeast(60_000L)
+        val chronological = events.sortedBy { it.capturedAtMillis }
+        val rawWaves = mutableListOf<MutableList<CameraEventEntity>>()
+        for (ev in chronological) {
+            val currentWave = rawWaves.lastOrNull()
+            if (currentWave == null || ev.capturedAtMillis - currentWave.last().capturedAtMillis > gap) {
+                rawWaves.add(mutableListOf(ev))
+            } else {
+                currentWave.add(ev)
+            }
+        }
+        return rawWaves
+            .map { waveEvents ->
+                val latestAt = waveEvents.maxOf { it.capturedAtMillis }
+                val sortedInWave = waveEvents.sortedWith(
+                    compareByDescending<CameraEventEntity> { CameraPriorityMatcher.isRingingEvent(it) }
+                        .thenBy { if (it.priorityRank > 0) it.priorityRank else Int.MAX_VALUE }
+                        .thenByDescending { it.capturedAtMillis }
+                )
+                EventWave(
+                    startedAtMillis = waveEvents.minOf { it.capturedAtMillis },
+                    latestAtMillis = latestAt,
+                    events = sortedInWave
+                )
+            }
+            .sortedByDescending { it.latestAtMillis }
+    }
+
+    fun waveSortedEvents(waveGapMillis: Long = defaultWaveGapMillis()): List<CameraEventEntity> =
+        eventWaves(waveGapMillis).flatMap { it.events }
+
+    fun waveSortedOtherEvents(waveGapMillis: Long = defaultWaveGapMillis()): List<CameraEventEntity> {
+        val winnerId = bestEvent?.id
+        return waveSortedEvents(waveGapMillis).filterNot { it.id == winnerId }
+    }
+
+    private fun defaultWaveGapMillis(): Long =
+        bundle.windowSeconds.coerceAtLeast(60) * 1000L
 }
+
+data class EventWave(
+    val startedAtMillis: Long,
+    val latestAtMillis: Long,
+    val events: List<CameraEventEntity>
+)
 
 data class PrioritySelectionResult(
     val bestEventId: String,

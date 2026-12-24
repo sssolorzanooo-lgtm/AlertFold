@@ -23,20 +23,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -64,6 +70,7 @@ import com.example.ui.theme.SteelBorder
 
 private val DEFAULT_WINDOW_PRESETS = listOf(15, 30, 60, 120, 300)
 private val SETTLE_DELAY_PRESETS = listOf(2, 3, 5, 8)
+private val AUTO_DELETE_DAY_PRESETS = listOf(1, 3, 7, 14, 30, 0)
 
 @Composable
 fun SettingsScreen(
@@ -78,10 +85,12 @@ fun SettingsScreen(
     onToggleAutoDismissOriginals: (Boolean) -> Unit,
     onSelectSettleDelay: (Int) -> Unit,
     onSelectDefaultWindow: (Int) -> Unit,
+    onChangeContinueWindow: (Int) -> Unit,
     onSendShadePreview: () -> Unit,
     onEditCameraOrder: () -> Unit,
     onBackupDevices: () -> Unit,
     onRestoreDevices: () -> Unit,
+    onSelectAutoDeleteDays: (Int) -> Unit,
     onClearDismissed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -533,6 +542,137 @@ fun SettingsScreen(
             }
         }
 
+        // Follow-up keep-adding window (1.0m to 10.0m in 0.5m increments)
+        item(key = "continue_bundle_window_card") {
+            val currentSec = preferences.continueBundleWindowSeconds.coerceIn(60, 600)
+            val currentMin = currentSec / 60f
+            val formattedMin = formatHalfMinutes(currentSec)
+
+            Surface(
+                color = SlateSurface,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, SignalAmber.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Keep-Adding Window",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            color = AmberContainer,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.border(
+                                1.dp,
+                                SignalAmber.copy(alpha = 0.45f),
+                                RoundedCornerShape(999.dp)
+                            )
+                        ) {
+                            Text(
+                                text = formattedMin,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = SignalAmber,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "After a bundle completes, new alerts within $formattedMin keep adding to the same notification (great for yard work). After $formattedMin of quiet—or if you swipe it away—the next alert starts fresh.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = { onChangeContinueWindow((currentSec - 30).coerceAtLeast(60)) },
+                            enabled = currentSec > 60,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = AmberContainer,
+                                contentColor = SignalAmber
+                            ),
+                            modifier = Modifier.testTag("continue_window_minus")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Remove,
+                                contentDescription = "Decrease keep-adding window by 0.5 minutes",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Slider(
+                            value = currentMin,
+                            onValueChange = { rawMin ->
+                                val snappedHalfSteps = Math.round(rawMin * 2f).coerceIn(2, 20)
+                                onChangeContinueWindow(snappedHalfSteps * 30)
+                            },
+                            valueRange = 1f..10f,
+                            steps = 17,
+                            colors = SliderDefaults.colors(
+                                thumbColor = SignalAmber,
+                                activeTrackColor = SignalAmber,
+                                inactiveTrackColor = SteelBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("continue_window_slider")
+                        )
+
+                        FilledTonalIconButton(
+                            onClick = { onChangeContinueWindow((currentSec + 30).coerceAtMost(600)) },
+                            enabled = currentSec < 600,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = AmberContainer,
+                                contentColor = SignalAmber
+                            ),
+                            modifier = Modifier.testTag("continue_window_plus")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Increase keep-adding window by 0.5 minutes",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        Text(
+                            text = "1.0 min",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "0.5 min steps",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "10.0 min",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
         // Creator Program compliance transparency card
         item(key = "compliance_card") {
             Surface(
@@ -593,10 +733,40 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
-                        text = "Bundle History",
+                        text = "Bundle History & Storage",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    Text(
+                        text = if (preferences.autoDeleteDays == 0) {
+                            "Auto-delete is off. Old bundles and thumbnails stay until you clear them."
+                        } else {
+                            "Automatically delete finished bundles and saved thumbnails older than ${preferences.autoDeleteDays} day${if (preferences.autoDeleteDays == 1) "" else "s"}."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        AUTO_DELETE_DAY_PRESETS.forEach { days ->
+                            val selected = preferences.autoDeleteDays == days
+                            val label = if (days == 0) "Never" else "${days}d"
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectAutoDeleteDays(days) },
+                                label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AmberContainer,
+                                    selectedLabelColor = SignalAmber
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("auto_delete_${if (days == 0) "never" else "${days}d"}")
+                            )
+                        }
+                    }
                     OutlinedButton(
                         onClick = onClearDismissed,
                         enabled = dismissedCount > 0,
@@ -626,4 +796,11 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
+}
+
+private fun formatHalfMinutes(seconds: Int): String {
+    val tenths = (seconds.coerceIn(60, 600) * 10) / 60
+    val whole = tenths / 10
+    val frac = tenths % 10
+    return if (frac == 0) "$whole.0 min" else "$whole.$frac min"
 }

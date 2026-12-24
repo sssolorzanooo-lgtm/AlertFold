@@ -21,8 +21,8 @@
 
         <ImageView
             android:id="@+id/notif_cover_thumb"
-            android:layout_width="112dp"
-            android:layout_height="72dp"
+            android:layout_width="146dp"
+            android:layout_height="94dp"
             android:background="@drawable/bg_notif_thumb_placeholder"
             android:contentDescription="@string/app_name"
             android:scaleType="centerCrop"

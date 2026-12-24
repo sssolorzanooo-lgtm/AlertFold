@@ -10,18 +10,18 @@
     android:paddingRight="10dp"
     android:paddingBottom="6dp">
 
-    <!-- Header: large 112x72dp winning priority thumbnail; tapping opens winning event directly in Eufy -->
+    <!-- Header: large 146x94dp winning priority thumbnail (+30%); tapping opens winning event directly in Eufy -->
     <LinearLayout
         android:id="@+id/notif_header"
         android:layout_width="match_parent"
-        android:layout_height="72dp"
+        android:layout_height="94dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <ImageView
             android:id="@+id/notif_cover_thumb"
-            android:layout_width="112dp"
-            android:layout_height="72dp"
+            android:layout_width="146dp"
+            android:layout_height="94dp"
             android:background="@drawable/bg_notif_thumb_placeholder"
             android:contentDescription="@string/app_name"
             android:scaleType="centerCrop"

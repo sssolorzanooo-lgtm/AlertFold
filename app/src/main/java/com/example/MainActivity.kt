@@ -268,7 +268,7 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                             onInspectEvent = viewModel::inspectEvent,
                             onOpenEvent = viewModel::openCapturedEvent,
                             onGoToRules = { viewModel.selectTab(AppTab.RULES) },
-                            onGoToSimulate = { viewModel.selectTab(AppTab.SIMULATE) },
+                            onClearAllBundles = viewModel::clearAllBundles,
                             modifier = contentModifier
                         )
                         AppTab.SIMULATE -> SimulateScreen(
@@ -310,10 +310,12 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                             onToggleAutoDismissOriginals = viewModel::setAutoDismissOriginals,
                             onSelectSettleDelay = viewModel::setThumbnailSettleSeconds,
                             onSelectDefaultWindow = viewModel::setDefaultWindowSeconds,
+                            onChangeContinueWindow = viewModel::setContinueBundleWindowSeconds,
                             onSendShadePreview = viewModel::sendShadePreviewNotification,
                             onEditCameraOrder = { viewModel.selectTab(AppTab.RULES) },
                             onBackupDevices = viewModel::backupDevicesToDocuments,
                             onRestoreDevices = viewModel::restoreDevicesFromDocuments,
+                            onSelectAutoDeleteDays = viewModel::setAutoDeleteDays,
                             onClearDismissed = viewModel::clearDismissedHistory,
                             modifier = contentModifier
                         )

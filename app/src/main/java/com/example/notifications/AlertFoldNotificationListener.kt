@@ -253,7 +253,35 @@ class AlertFoldNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        val key = sbn?.key ?: return
+        handleNotificationRemoved(sbn, reason = -1)
+    }
+
+    override fun onNotificationRemoved(
+        sbn: StatusBarNotification?,
+        rankingMap: RankingMap?,
+        reason: Int
+    ) {
+        handleNotificationRemoved(sbn, reason = reason)
+    }
+
+    private fun handleNotificationRemoved(sbn: StatusBarNotification?, reason: Int) {
+        val statusBarNotif = sbn ?: return
+        val key = statusBarNotif.key
+
+        // If the user swiped away (or cleared all) our own summary notification during the
+        // follow-up window, close that bundle's extend window so the next alert starts fresh.
+        if (statusBarNotif.packageName == applicationContext.packageName) {
+            val isUserDismiss = reason == REASON_CANCEL || reason == REASON_CANCEL_ALL
+            if (isUserDismiss) {
+                val notifId = statusBarNotif.id
+                serviceScope.launch {
+                    repository.closeExtendWindowForNotificationId(notifId)
+                    Log.i(TAG, "User dismissed summary notifId=$notifId (reason=$reason); closed follow-up window.")
+                }
+            }
+            return
+        }
+
         val pending = pendingCaptures[key] ?: return
         val dismissedAt = selfDismissedAtMillis[key]
         if (dismissedAt != null &&
@@ -284,6 +312,7 @@ class AlertFoldNotificationListener : NotificationListenerService() {
             ""
         }
 
+        val prefs = prefsRepository.preferences.first()
         val captureResult = bundleMutex.withLock {
             val result = repository.recordLiveNotification(
                 rule = rule,
@@ -293,7 +322,8 @@ class AlertFoldNotificationListener : NotificationListenerService() {
                 searchText = searchText,
                 imageRef = savedImageRef,
                 postedAtMillis = postedAtMillis,
-                sameAlertWindowMs = sameAlertWindowMs
+                sameAlertWindowMs = sameAlertWindowMs,
+                continueWindowSeconds = prefs.continueBundleWindowSeconds
             )
             // Link the copied PendingIntent to the exact Room event ID returned (never via
             // sourceKey lookup, which can collide when an app reuses its notification ID).
@@ -309,24 +339,38 @@ class AlertFoldNotificationListener : NotificationListenerService() {
 
         Log.i(
             TAG,
-            "Captured alert eventId=${captureResult.eventId} isUpdate=${captureResult.isUpdate} key=$sourceKey bundle=${updatedBundle.bundle.id} count=${updatedBundle.events.size} windowEnds=${updatedBundle.bundle.windowEndsAtMillis}"
+            "Captured alert eventId=${captureResult.eventId} isUpdate=${captureResult.isUpdate} extended=${captureResult.wasExtended} key=$sourceKey bundle=${updatedBundle.bundle.id} count=${updatedBundle.events.size} windowEnds=${updatedBundle.bundle.windowEndsAtMillis} extendUntil=${updatedBundle.bundle.extendUntilMillis}"
         )
 
         // Publish/update the summarized notification IMMEDIATELY once minEventsToBundle (default 2+)
         // alerts have settled in this bundle, and only dismiss original notifications AFTER the
         // summary notification is confirmed posted to the drawer.
-        maybePublishAndDismiss(updatedBundle.bundle.id)
-
-        // Still schedule window finalization to mark the bundle READY (and catch single-alert
-        // rules or any bundle whose notification couldn't post until later).
-        ensureWindowFinalizerScheduled(
+        maybePublishAndDismiss(
             bundleId = updatedBundle.bundle.id,
-            sourcePkg = sourcePkg,
-            windowEndsAtMillis = updatedBundle.bundle.windowEndsAtMillis
+            forceSilentUpdate = captureResult.wasExtended
         )
+
+        // Only schedule initial window finalization while the bundle is still COLLECTING.
+        if (updatedBundle.bundle.status == BundleStatus.COLLECTING) {
+            ensureWindowFinalizerScheduled(
+                bundleId = updatedBundle.bundle.id,
+                sourcePkg = sourcePkg,
+                windowEndsAtMillis = updatedBundle.bundle.windowEndsAtMillis
+            )
+        }
     }
 
     private suspend fun rescheduleOpenBundles() {
+        runCatching {
+            val prefs = prefsRepository.preferences.first()
+            val removedIds = repository.pruneOldBundles(prefs.autoDeleteDays)
+            if (removedIds.isNotEmpty()) {
+                removedIds.forEach { notificationPublisher.cancelBundleNotification(it) }
+                ImageUtils.pruneUnusedThumbnails(applicationContext, repository.getAllReferencedImageRefs())
+                EventActionVault.pruneTo(repository.getAllEventIds(), repository.getAllSourceKeys())
+                Log.i(TAG, "Auto-deleted ${removedIds.size} expired bundle(s) (retention=${prefs.autoDeleteDays}d).")
+            }
+        }
         val openBundles = runCatching { repository.getCollectingBundlesSnapshot() }.getOrDefault(emptyList())
         openBundles.forEach { item ->
             // If an open bundle already reached the threshold while the service restarted, post it now.
@@ -378,7 +422,10 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         }
     }
 
-    private suspend fun maybePublishAndDismiss(bundleId: String) {
+    private suspend fun maybePublishAndDismiss(
+        bundleId: String,
+        forceSilentUpdate: Boolean = false
+    ) {
         val current = bundleMutex.withLock {
             repository.getBundleWithEvents(bundleId)
         } ?: return
@@ -399,7 +446,7 @@ class AlertFoldNotificationListener : NotificationListenerService() {
             return
         }
 
-        val isUpdate = !postedBundleIds.add(bundleId)
+        val isUpdate = !postedBundleIds.add(bundleId) || forceSilentUpdate
         val posted = notificationPublisher.publishBundleNotification(
             item = current,
             silentUpdate = isUpdate
@@ -422,11 +469,15 @@ class AlertFoldNotificationListener : NotificationListenerService() {
     }
 
     private suspend fun finalizeBundleAndNotify(bundleId: String) {
+        val prefs = prefsRepository.preferences.first()
         val finalized = bundleMutex.withLock {
             val current = repository.getBundleWithEvents(bundleId) ?: return@withLock null
             // Skip if user already manually folded or dismissed this bundle.
             if (current.bundle.status != BundleStatus.COLLECTING) return@withLock null
-            repository.finalizeBundle(bundleId)
+            repository.finalizeBundle(
+                bundleId = bundleId,
+                continueWindowSeconds = prefs.continueBundleWindowSeconds
+            )
         } ?: return
 
         maybePublishAndDismiss(finalized.bundle.id)
