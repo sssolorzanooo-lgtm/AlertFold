@@ -30,8 +30,8 @@ const val CHANNEL_BUNDLED_ALERTS = "bundled_camera_alerts"
 const val EXTRA_BUNDLE_ID = "extra_bundle_id"
 
 private const val MAX_OTHER_ROWS = 4
-private const val ROW_THUMB_MAX_PX = 128
-private const val COVER_THUMB_MAX_PX = 300
+private const val ROW_THUMB_MAX_PX = 112
+private const val COVER_THUMB_MAX_PX = 256
 private const val LEGACY_GROUP_KEY_PREFIX = "eufyalert_bundle_"
 
 class LocalNotificationPublisher(private val context: Context) {
@@ -307,7 +307,6 @@ class LocalNotificationPublisher(private val context: Context) {
             .setContentIntent(winnerPendingIntent)
             .setCustomContentView(collapsedViews)
             .setCustomBigContentView(expandedViews)
-            .setCustomHeadsUpContentView(collapsedViews)
 
         val fallbackStyle: NotificationCompat.Style = if (coverThumb != null) {
             NotificationCompat.BigPictureStyle()

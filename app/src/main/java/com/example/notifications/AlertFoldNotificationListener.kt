@@ -13,6 +13,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.data.AlertBundlerRepository
 import com.example.data.AlertFoldDatabase
+import com.example.data.AlertUpdateMatcher
 import com.example.data.AppRuleEntity
 import com.example.data.BundleStatus
 import com.example.data.ImageUtils
@@ -38,10 +39,20 @@ private const val MAX_PENDING_WAIT_LOOPS = 16 // up to ~8s waiting for in-flight
 
 class AlertFoldNotificationListener : NotificationListenerService() {
 
+    private data class PendingCapture(
+        val notifKey: String,
+        val sourcePkg: String,
+        val extracted: ExtractedSnapshot,
+        val postedAtMillis: Long,
+        val receivedAtMillis: Long,
+        @Volatile var settleWindowMs: Long,
+        @Volatile var job: Job? = null
+    )
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val pendingJobs = ConcurrentHashMap<String, Job>()
-    private val pendingPackages = ConcurrentHashMap<String, String>()
+    private val pendingCaptures = ConcurrentHashMap<String, PendingCapture>()
     private val windowFinalizeJobs = ConcurrentHashMap<String, Job>()
+    private val selfDismissedAtMillis = ConcurrentHashMap<String, Long>()
     private val bundleMutex = Mutex()
     private val postedBundleIds = ConcurrentHashMap.newKeySet<String>()
 
@@ -93,11 +104,11 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         if (instanceRef?.get() === this) {
             instanceRef = null
         }
-        pendingJobs.values.forEach { it.cancel() }
-        pendingJobs.clear()
-        pendingPackages.clear()
+        pendingCaptures.values.forEach { it.job?.cancel() }
+        pendingCaptures.clear()
         windowFinalizeJobs.values.forEach { it.cancel() }
         windowFinalizeJobs.clear()
+        selfDismissedAtMillis.clear()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -122,56 +133,137 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         }
 
         val notifKey = statusBarNotif.key
+        val nowMillis = System.currentTimeMillis()
+        val postedAtMillis = statusBarNotif.postTime.takeIf { it > 0L } ?: nowMillis
         val extracted = extractNotificationSnapshot(statusBarNotif)
 
-        // Cancel any previous settle timer for this notification key when Android updates it.
-        pendingJobs.remove(notifKey)?.cancel()
-        pendingPackages[notifKey] = sourcePkg
+        val previous = pendingCaptures.remove(notifKey)
+        previous?.job?.cancel()
+
+        // If an earlier alert using the same notification key is still waiting to settle,
+        // decide whether this is an update to that exact alert (e.g. thumbnail backfill)
+        // or a distinct new alert that replaced the slot.
+        val isSamePendingAlert = previous != null && AlertUpdateMatcher.isSameAlert(
+            existingTitle = previous.extracted.title,
+            existingCaption = previous.extracted.caption,
+            existingTimestampMillis = previous.postedAtMillis,
+            existingHasImage = previous.extracted.hasSnapshotImage,
+            incomingTitle = extracted.title,
+            incomingCaption = extracted.caption,
+            incomingTimestampMillis = postedAtMillis,
+            incomingHasImage = extracted.hasSnapshotImage,
+            updateWindowMs = previous.settleWindowMs
+        )
+
+        val effectiveExtracted = if (isSamePendingAlert && previous != null) {
+            extracted.copy(
+                title = extracted.title.ifBlank { previous.extracted.title },
+                caption = extracted.caption.ifBlank { previous.extracted.caption },
+                searchText = listOf(previous.extracted.searchText, extracted.searchText)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" "),
+                bitmap = if (extracted.hasSnapshotImage) {
+                    extracted.bitmap
+                } else {
+                    extracted.bitmap ?: previous.extracted.bitmap
+                },
+                hasSnapshotImage = extracted.hasSnapshotImage || previous.extracted.hasSnapshotImage,
+                contentIntent = extracted.contentIntent ?: previous.extracted.contentIntent
+            )
+        } else {
+            extracted
+        }
+
+        // Preserve the displaced distinct alert by flushing it immediately instead of dropping it.
+        val displacedCapture = if (previous != null && !isSamePendingAlert) previous else null
+
+        val pending = PendingCapture(
+            notifKey = notifKey,
+            sourcePkg = sourcePkg,
+            extracted = effectiveExtracted,
+            postedAtMillis = postedAtMillis,
+            receivedAtMillis = nowMillis,
+            settleWindowMs = AlertUpdateMatcher.DEFAULT_UPDATE_WINDOW_MS
+        )
 
         val job = serviceScope.launch {
             try {
-                val rule = repository.getEnabledRuleForPackage(sourcePkg) ?: return@launch
+                val rule = repository.getEnabledRuleForPackage(sourcePkg)
                 val prefs = prefsRepository.preferences.first()
+                val sameAlertWindowMs = AlertUpdateMatcher.updateWindowForSettle(prefs.thumbnailSettleSeconds)
+
+                if (displacedCapture != null && rule != null) {
+                    Log.i(
+                        TAG,
+                        "Distinct alert reused key=$notifKey; flushing displaced alert title=\"${displacedCapture.extracted.title}\" before new alert title=\"${effectiveExtracted.title}\""
+                    )
+                    captureAndScheduleWindow(
+                        rule = rule,
+                        sourceKey = displacedCapture.notifKey,
+                        sourcePkg = displacedCapture.sourcePkg,
+                        title = displacedCapture.extracted.title,
+                        caption = displacedCapture.extracted.caption,
+                        searchText = displacedCapture.extracted.searchText,
+                        bitmap = displacedCapture.extracted.bitmap,
+                        contentIntent = displacedCapture.extracted.contentIntent,
+                        postedAtMillis = displacedCapture.postedAtMillis,
+                        sameAlertWindowMs = sameAlertWindowMs
+                    )
+                }
+
+                if (rule == null) return@launch
+
+                // Refresh settle window based on user's preference for subsequent updates on this slot.
+                pending.settleWindowMs = sameAlertWindowMs
 
                 // If a rich snapshot image hasn't arrived yet, wait up to thumbnailSettleSeconds
                 // (default 5s). If an update with a picture arrives sooner, onNotificationPosted
-                // cancels this timer and captures immediately.
-                if (!extracted.hasSnapshotImage) {
+                // cancels this wait and captures immediately.
+                if (!effectiveExtracted.hasSnapshotImage) {
                     val waitMs = prefs.thumbnailSettleSeconds.coerceIn(1, 15) * 1000L
                     delay(waitMs)
                 }
 
-                // Record the settled notification into the active bundling window,
-                // keeping the original alert visible in the drawer until the bundle finishes
-                // AND the summary notification is actually posted.
                 captureAndScheduleWindow(
                     rule = rule,
                     sourceKey = notifKey,
                     sourcePkg = sourcePkg,
-                    title = extracted.title,
-                    caption = extracted.caption,
-                    searchText = extracted.searchText,
-                    bitmap = extracted.bitmap,
-                    contentIntent = extracted.contentIntent,
-                    postedAtMillis = statusBarNotif.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    title = effectiveExtracted.title,
+                    caption = effectiveExtracted.caption,
+                    searchText = effectiveExtracted.searchText,
+                    bitmap = effectiveExtracted.bitmap,
+                    contentIntent = effectiveExtracted.contentIntent,
+                    postedAtMillis = postedAtMillis,
+                    sameAlertWindowMs = sameAlertWindowMs
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
                 Log.e(TAG, "Error handling notification key=$notifKey pkg=$sourcePkg", e)
             } finally {
-                pendingJobs.remove(notifKey)
-                pendingPackages.remove(notifKey)
+                val current = pendingCaptures[notifKey]
+                if (current != null && current.receivedAtMillis == pending.receivedAtMillis && current.postedAtMillis == pending.postedAtMillis) {
+                    pendingCaptures.remove(notifKey)
+                }
             }
         }
-        pendingJobs[notifKey] = job
+        pending.job = job
+        pendingCaptures[notifKey] = pending
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         val key = sbn?.key ?: return
-        // User or source app cleared it before the settle timer fired.
-        pendingJobs.remove(key)?.cancel()
-        pendingPackages.remove(key)
+        val pending = pendingCaptures[key] ?: return
+        val dismissedAt = selfDismissedAtMillis[key]
+        if (dismissedAt != null &&
+            System.currentTimeMillis() - dismissedAt < 2_500L &&
+            pending.receivedAtMillis >= dismissedAt - 500L
+        ) {
+            // Our own dismissal of an earlier alert fired after a fresh alert reused this key.
+            return
+        }
+        pendingCaptures.remove(key)?.job?.cancel()
     }
 
     private suspend fun captureAndScheduleWindow(
@@ -183,43 +275,41 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         searchText: String,
         bitmap: Bitmap?,
         contentIntent: android.app.PendingIntent?,
-        postedAtMillis: Long
+        postedAtMillis: Long,
+        sameAlertWindowMs: Long = AlertUpdateMatcher.DEFAULT_UPDATE_WINDOW_MS
     ) {
-        // Save the live main tap action immediately so even follow-up thumbnail updates keep it.
-        EventActionVault.putForSourceKey(sourceKey, contentIntent, sourcePkg)
-
         val savedImageRef = if (bitmap != null) {
             ImageUtils.savePrivateThumbnail(applicationContext, bitmap).orEmpty()
         } else {
             ""
         }
 
-        val updatedBundle = bundleMutex.withLock {
-            val bundle = repository.recordLiveNotification(
+        val captureResult = bundleMutex.withLock {
+            val result = repository.recordLiveNotification(
                 rule = rule,
                 sourceKey = sourceKey,
                 title = title,
                 caption = caption,
                 searchText = searchText,
                 imageRef = savedImageRef,
-                postedAtMillis = postedAtMillis
+                postedAtMillis = postedAtMillis,
+                sameAlertWindowMs = sameAlertWindowMs
             )
-            // Link the copied PendingIntent to the exact Room event ID for replay in shade & app.
-            val savedEvent = repository.findEventBySourceKey(sourceKey)
-            if (savedEvent != null) {
-                EventActionVault.bindToEventId(
-                    eventId = savedEvent.id,
-                    sourceKey = sourceKey,
-                    contentIntent = contentIntent,
-                    packageName = sourcePkg
-                )
-            }
-            bundle
+            // Link the copied PendingIntent to the exact Room event ID returned (never via
+            // sourceKey lookup, which can collide when an app reuses its notification ID).
+            EventActionVault.bindToEventId(
+                eventId = result.eventId,
+                sourceKey = sourceKey,
+                contentIntent = contentIntent,
+                packageName = sourcePkg
+            )
+            result
         }
+        val updatedBundle = captureResult.bundle
 
         Log.i(
             TAG,
-            "Captured alert into bundle=${updatedBundle.bundle.id} count=${updatedBundle.events.size} windowEnds=${updatedBundle.bundle.windowEndsAtMillis}"
+            "Captured alert eventId=${captureResult.eventId} isUpdate=${captureResult.isUpdate} key=$sourceKey bundle=${updatedBundle.bundle.id} count=${updatedBundle.events.size} windowEnds=${updatedBundle.bundle.windowEndsAtMillis}"
         )
 
         // Publish/update the summarized notification IMMEDIATELY once minEventsToBundle (default 2+)
@@ -283,8 +373,8 @@ class AlertFoldNotificationListener : NotificationListenerService() {
     }
 
     private fun hasPendingSettleForPackage(packageName: String): Boolean {
-        return pendingPackages.entries.any { (key, pkg) ->
-            pkg.equals(packageName, ignoreCase = true) && pendingJobs[key]?.isActive == true
+        return pendingCaptures.values.any { pending ->
+            pending.sourcePkg.equals(packageName, ignoreCase = true) && pending.job?.isActive == true
         }
     }
 
@@ -344,7 +434,9 @@ class AlertFoldNotificationListener : NotificationListenerService() {
     }
 
     private fun dismissSourceKeys(sourceKeys: List<String>) {
+        val now = System.currentTimeMillis()
         sourceKeys.forEach { key ->
+            selfDismissedAtMillis[key] = now
             runCatching {
                 cancelNotification(key)
             }.onFailure { err ->

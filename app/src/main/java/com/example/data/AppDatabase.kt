@@ -146,8 +146,24 @@ interface CameraEventDao {
     @Update
     suspend fun updateEvents(events: List<CameraEventEntity>)
 
-    @Query("SELECT * FROM camera_events WHERE sourceKey = :sourceKey LIMIT 1")
+    @Query("SELECT * FROM camera_events WHERE sourceKey = :sourceKey ORDER BY capturedAtMillis DESC LIMIT 1")
     suspend fun findBySourceKey(sourceKey: String): CameraEventEntity?
+
+    @Query(
+        """
+        SELECT e.* FROM camera_events e
+        INNER JOIN alert_bundles b ON b.id = e.bundleId
+        WHERE e.sourceKey = :sourceKey
+          AND b.status = 'COLLECTING'
+          AND b.windowEndsAtMillis > :nowMillis
+        ORDER BY e.capturedAtMillis DESC
+        LIMIT 1
+        """
+    )
+    suspend fun findLatestEventBySourceKeyInOpenBundle(
+        sourceKey: String,
+        nowMillis: Long
+    ): CameraEventEntity?
 
     @Query("SELECT imageRef FROM camera_events")
     suspend fun getAllImageRefs(): List<String>

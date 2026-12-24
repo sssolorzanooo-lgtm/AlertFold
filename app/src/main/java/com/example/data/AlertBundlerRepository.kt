@@ -1,8 +1,70 @@
 package com.example.data
 
 import kotlinx.coroutines.flow.Flow
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
+
+data class LiveCaptureResult(
+    val bundle: BundleWithEvents,
+    val eventId: String,
+    val isUpdate: Boolean
+)
+
+/**
+ * Shared rules deciding whether a follow-up notification reusing the same system key
+ * (sbn.key) is clearly an update to the same alert (for example, late thumbnail backfill)
+ * rather than a brand-new alert replacing the same notification ID slot.
+ */
+object AlertUpdateMatcher {
+    const val DEFAULT_UPDATE_WINDOW_MS = 10_000L
+    private const val IDENTICAL_WITH_IMAGES_GRACE_MS = 2_000L
+    private val whitespaceRegex = Regex("\\s+")
+
+    fun updateWindowForSettle(settleSeconds: Int): Long =
+        ((settleSeconds.coerceIn(1, 15) * 1000L) + 5_000L).coerceAtLeast(DEFAULT_UPDATE_WINDOW_MS)
+
+    private fun normalize(value: String): String =
+        value.trim().lowercase(Locale.ROOT).replace(whitespaceRegex, " ")
+
+    fun isSameAlert(
+        existingTitle: String,
+        existingCaption: String,
+        existingTimestampMillis: Long,
+        existingHasImage: Boolean,
+        incomingTitle: String,
+        incomingCaption: String,
+        incomingTimestampMillis: Long,
+        incomingHasImage: Boolean,
+        updateWindowMs: Long = DEFAULT_UPDATE_WINDOW_MS
+    ): Boolean {
+        val gapMs = abs(incomingTimestampMillis - existingTimestampMillis)
+        if (gapMs > updateWindowMs) return false
+
+        val oldTitle = normalize(existingTitle)
+        val newTitle = normalize(incomingTitle)
+        val oldCaption = normalize(existingCaption)
+        val newCaption = normalize(incomingCaption)
+
+        // Different title or caption means a new camera/event reused the same notification slot.
+        if (oldTitle != newTitle) return false
+        if (oldCaption != newCaption) return false
+
+        // If the existing alert already has a snapshot image and a new alert with its own image
+        // arrives more than 2 seconds later, treat it as a separate motion event.
+        if (existingHasImage && incomingHasImage && gapMs > IDENTICAL_WITH_IMAGES_GRACE_MS) {
+            return false
+        }
+
+        // If both have no image and the incoming notification was posted noticeably later,
+        // treat it as a new alert rather than a silent refresh of the previous text-only alert.
+        if (!existingHasImage && !incomingHasImage && gapMs > IDENTICAL_WITH_IMAGES_GRACE_MS) {
+            return false
+        }
+
+        return true
+    }
+}
 
 class AlertBundlerRepository(
     private val database: AlertFoldDatabase
@@ -269,8 +331,10 @@ class AlertBundlerRepository(
 
     /**
      * Records a settled real notification captured by AlertFoldNotificationListener.
-     * If the same system notification key was already captured, updates its title/caption/thumbnail
-     * in place instead of creating a duplicate timeline row.
+     * Only treats a reused system notification key as an in-place update when the existing event
+     * belongs to an open COLLECTING bundle AND clearly represents the same alert (same title &
+     * caption within the short update window). Otherwise inserts a brand-new event so reused
+     * notification IDs still bundle and trigger the drawer summary notification.
      */
     suspend fun recordLiveNotification(
         rule: AppRuleEntity,
@@ -279,10 +343,32 @@ class AlertBundlerRepository(
         caption: String,
         searchText: String,
         imageRef: String,
-        postedAtMillis: Long
-    ): BundleWithEvents {
-        val existingEvent = if (sourceKey.isNotBlank()) eventDao.findBySourceKey(sourceKey) else null
-        if (existingEvent != null) {
+        postedAtMillis: Long,
+        sameAlertWindowMs: Long = AlertUpdateMatcher.DEFAULT_UPDATE_WINDOW_MS
+    ): LiveCaptureResult {
+        val nowMillis = System.currentTimeMillis()
+        val effectiveTitle = title.ifBlank { rule.appName }
+        val effectiveCaption = caption.ifBlank { "Notification captured" }
+
+        val existingEvent = if (sourceKey.isNotBlank()) {
+            eventDao.findLatestEventBySourceKeyInOpenBundle(sourceKey, nowMillis)
+        } else {
+            null
+        }
+
+        val isSameAlertUpdate = existingEvent != null && AlertUpdateMatcher.isSameAlert(
+            existingTitle = existingEvent.cameraZone,
+            existingCaption = existingEvent.caption,
+            existingTimestampMillis = existingEvent.capturedAtMillis,
+            existingHasImage = existingEvent.imageRef.isNotBlank(),
+            incomingTitle = effectiveTitle,
+            incomingCaption = effectiveCaption,
+            incomingTimestampMillis = postedAtMillis,
+            incomingHasImage = imageRef.isNotBlank(),
+            updateWindowMs = sameAlertWindowMs
+        )
+
+        if (existingEvent != null && isSameAlertUpdate) {
             val improvedImage = if (imageRef.isNotBlank()) imageRef else existingEvent.imageRef
             if (imageRef.isNotBlank() && existingEvent.imageRef.isNotBlank() && existingEvent.imageRef != imageRef) {
                 ImageUtils.deletePrivateThumbnail(existingEvent.imageRef)
@@ -301,14 +387,18 @@ class AlertBundlerRepository(
             )
             val bundle = bundleDao.getBundleWithEvents(existingEvent.bundleId)
             if (bundle != null) {
-                return applyPriorityToBundle(
+                val updated = applyPriorityToBundle(
                     bundleId = bundle.bundle.id,
                     preserveCollectingStatus = true
                 ) ?: bundle
+                return LiveCaptureResult(
+                    bundle = updated,
+                    eventId = existingEvent.id,
+                    isUpdate = true
+                )
             }
         }
 
-        val nowMillis = System.currentTimeMillis()
         val openBundle = bundleDao.findOpenCollectingBundle(rule.id, nowMillis)
         val bundle = if (openBundle != null) {
             openBundle.copy(updatedAtMillis = nowMillis).also { bundleDao.upsertBundle(it) }
@@ -337,8 +427,8 @@ class AlertBundlerRepository(
         val event = CameraEventEntity(
             id = "ev_${UUID.randomUUID().toString().take(8)}",
             bundleId = bundle.id,
-            cameraZone = title.ifBlank { rule.appName },
-            caption = caption.ifBlank { "Notification captured" },
+            cameraZone = effectiveTitle,
+            caption = effectiveCaption,
             imageRef = imageRef,
             capturedAtMillis = postedAtMillis,
             sourceKey = sourceKey,
@@ -369,7 +459,11 @@ class AlertBundlerRepository(
                 updatedAtMillis = nowMillis
             )
         )
-        return bundleDao.getBundleWithEvents(bundle.id)!!
+        return LiveCaptureResult(
+            bundle = bundleDao.getBundleWithEvents(bundle.id)!!,
+            eventId = event.id,
+            isUpdate = false
+        )
     }
 
     suspend fun getCollectingBundlesSnapshot(): List<BundleWithEvents> =
