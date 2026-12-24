@@ -522,8 +522,13 @@ private fun AlertBundleCard(
                         SignalAmber,
                         Icons.Rounded.PushPin
                     )
+                    best != null && com.example.data.CameraPriorityMatcher.isRingingEvent(best) -> Triple(
+                        com.example.data.CameraPriorityMatcher.formatEventLabel(best),
+                        SignalAmber,
+                        Icons.Rounded.NotificationsActive
+                    )
                     best != null && best.priorityRank > 0 -> Triple(
-                        "#${best.priorityRank} ${best.cameraZone}",
+                        com.example.data.CameraPriorityMatcher.formatEventLabel(best),
                         ClearEmerald,
                         Icons.Rounded.FormatListNumbered
                     )
@@ -577,13 +582,16 @@ private fun AlertBundleCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = item.routePath.ifBlank { best?.cameraZone ?: "Motion event" },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.82f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        val subtitleText = best?.caption?.trim().orEmpty()
+                        if (subtitleText.isNotEmpty()) {
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.82f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(

@@ -3,16 +3,16 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Clean monochrome open circular dial ring with crisp upper-right opening -->
+    <!-- Clean monochrome open circular dial ring (+25% larger) with tighter upper-right opening -->
     <path
-        android:pathData="M16.59,5.45 A8.0,8.0 0 1,0 19.73,14.07"
+        android:pathData="M18.82,4.69 A10.0,10.0 0 1,0 21.99,11.48"
         android:strokeColor="#FFFFFF"
         android:strokeLineCap="round"
-        android:strokeWidth="2.8" />
-    <!-- Crisp diagonal inner pulse arm separated cleanly from ring ends -->
+        android:strokeWidth="2.9" />
+    <!-- Crisp diagonal inner pulse arm centered in the gap with clean separation from both ends -->
     <path
-        android:pathData="M12,12 L15.28,9.71"
+        android:pathData="M12,12 L18.98,8.75"
         android:strokeColor="#FFFFFF"
         android:strokeLineCap="round"
-        android:strokeWidth="2.6" />
+        android:strokeWidth="2.5" />
 </vector>

@@ -169,6 +169,52 @@ object CameraPriorityMatcher {
     private fun normalizeText(value: String): String =
         value.trim().lowercase(java.util.Locale.ROOT).replace(whitespaceRegex, " ")
 
+    fun isRinging(title: String, caption: String, searchText: String): Boolean {
+        val combined = normalizeText("$title $caption $searchText")
+        return combined.contains("ringing")
+    }
+
+    fun isRingingEvent(event: CameraEventEntity): Boolean =
+        isRinging(event.cameraZone, event.caption, event.searchText)
+
+    private fun extractMatchedTitle(matchLabel: String): String? {
+        if (matchLabel.isBlank()) return null
+        return when {
+            matchLabel.contains(" · ") -> matchLabel.substringAfter(" · ").trim().takeIf { it.isNotEmpty() }
+            matchLabel.startsWith("Ringing #1 ", ignoreCase = true) ->
+                matchLabel.substringAfter("Ringing #1 ").trim().takeIf { it.isNotEmpty() }
+            else -> null
+        }
+    }
+
+    /**
+     * Formats the concise headline for a winning or listed event, e.g.
+     * "#1 Walkway" or "Ringing #1 Doorbell" when a notification contains "ringing".
+     */
+    fun formatEventLabel(event: CameraEventEntity, matchedTitle: String? = null): String {
+        val cleanMatched = matchedTitle?.trim()?.takeIf { it.isNotEmpty() }
+            ?: extractMatchedTitle(event.matchLabel)
+        if (isRingingEvent(event)) {
+            val ringLabel = if (cleanMatched != null && cleanMatched.contains("doorbell", ignoreCase = true)) {
+                cleanMatched
+            } else {
+                "Doorbell"
+            }
+            return "Ringing #1 $ringLabel"
+        }
+        val baseLabel = cleanMatched ?: event.cameraZone.trim().ifEmpty { "Alert" }
+        return if (event.priorityRank > 0) {
+            "#${event.priorityRank} $baseLabel"
+        } else {
+            baseLabel
+        }
+    }
+
+    fun formatHeadlineForBest(event: CameraEventEntity?): String {
+        if (event == null) return ""
+        return formatEventLabel(event)
+    }
+
     /**
      * Matches enabled device priority titles case-insensitively across the entire notification
      * (title, body text, expanded big text, subtext, summary text, and text lines).
@@ -247,6 +293,52 @@ object CameraPriorityMatcher {
         } else 0
         val spanNote = if (spanSec > 0) " within ${spanSec}s" else ""
         val summary = "${rankedEvents.size} notifications from $route$spanNote."
+
+        // Automatic override: if any notification contains the word "Ringing", promote it to #1
+        // and label it "Ringing #1 Doorbell" (preferring an explicit Doorbell match when multiple exist).
+        val ringingCandidates = rankedEvents.filter(::isRingingEvent)
+        if (ringingCandidates.isNotEmpty()) {
+            val ringingWinner = ringingCandidates
+                .sortedWith(
+                    compareByDescending<CameraEventEntity> { ev ->
+                        val text = normalizeText("${ev.cameraZone} ${ev.caption} ${ev.searchText} ${displayName(ev)}")
+                        text.contains("doorbell")
+                    }
+                        .thenBy { if (it.priorityRank > 0) it.priorityRank else Int.MAX_VALUE }
+                        .thenByDescending { it.capturedAtMillis }
+                )
+                .first()
+            val matchedForWinner = matchedTitlesByEventId[ringingWinner.id]
+            val ringLabel = if (matchedForWinner != null && matchedForWinner.contains("doorbell", ignoreCase = true)) {
+                matchedForWinner
+            } else {
+                "Doorbell"
+            }
+            val headline = "Ringing #1 $ringLabel"
+            val promotedEvents = rankedEvents.map { ev ->
+                if (ev.id == ringingWinner.id) {
+                    ev.copy(
+                        priorityRank = 1,
+                        matchLabel = headline
+                    )
+                } else {
+                    ev
+                }
+            }
+            val others = rankedEvents
+                .filterNot { it.id == ringingWinner.id }
+                .map(::displayName)
+                .distinct()
+            val overNote = if (others.isNotEmpty()) {
+                " over ${others.joinToString(", ")}"
+            } else ""
+            return PrioritySelectionResult(
+                bestEventId = ringingWinner.id,
+                movementSummary = summary,
+                selectionRationale = "Ringing alert · $headline chosen$overNote.",
+                updatedEvents = promotedEvents
+            )
+        }
 
         if (mode == ThumbnailPriority.LATEST) {
             val latest = rankedEvents.last()

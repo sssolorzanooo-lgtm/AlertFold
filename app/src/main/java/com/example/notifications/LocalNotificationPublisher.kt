@@ -20,6 +20,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.BundleWithEvents
 import com.example.data.CameraEventEntity
+import com.example.data.CameraPriorityMatcher
 import com.example.data.ImageUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -181,16 +182,10 @@ class LocalNotificationPublisher(private val context: Context) {
             EventActionVault.getPendingIntent(it.id, it.sourceKey)
         } ?: fallbackBundlePendingIntent
 
-        val routeText = item.routePath.ifBlank {
-            best?.cameraZone?.ifBlank { bundle.title } ?: bundle.title
-        }
-        val summaryTitle = routeText
+        val summaryTitle = CameraPriorityMatcher.formatHeadlineForBest(best)
+            .ifBlank { best?.cameraZone?.ifBlank { bundle.title } ?: bundle.title }
         val collapsedSubtitle = best?.caption?.trim().orEmpty()
-        val winnerSubtitle = best?.let { ev ->
-            val rankPrefix = if (ev.priorityRank > 0) "#${ev.priorityRank} ${ev.cameraZone}" else ev.cameraZone
-            val cap = ev.caption.trim()
-            if (cap.isNotEmpty()) "$rankPrefix · $cap" else rankPrefix
-        }.orEmpty()
+        val winnerSubtitle = collapsedSubtitle
 
         val timeFmt = DateFormat.getTimeFormat(context)
         val receivedAtMillis = events.lastOrNull()?.capturedAtMillis ?: bundle.updatedAtMillis
