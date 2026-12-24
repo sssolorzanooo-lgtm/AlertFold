@@ -444,12 +444,12 @@ class AlertBundlerRepository(
             rule.thumbnailPriority
         )
         eventDao.updateEvents(sel.updatedEvents)
-        val distinctCount = updatedItem.events.size
-        val dynamicTitle = if (distinctCount >= rule.minEventsToBundle) {
-            "${rule.appName} · $distinctCount alerts folded"
-        } else {
-            title.ifBlank { "${rule.appName} Alert" }
-        }
+        val routeTitle = sel.updatedEvents
+            .map { it.cameraZone.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(" → ")
+        val dynamicTitle = routeTitle.ifBlank { title.ifBlank { rule.appName } }
         bundleDao.upsertBundle(
             updatedItem.bundle.copy(
                 title = dynamicTitle,
@@ -481,10 +481,12 @@ class AlertBundlerRepository(
         val sel = CameraPriorityMatcher.selectCover(item.sortedEvents, priorities, mode)
         eventDao.updateEvents(sel.updatedEvents)
 
-        val minNeeded = rule?.minEventsToBundle?.coerceAtLeast(1) ?: 2
-        val dynamicTitle = if (item.events.size >= minNeeded) {
-            "${item.bundle.appName} · ${item.events.size} alerts folded"
-        } else {
+        val routeTitle = sel.updatedEvents
+            .map { it.cameraZone.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(" → ")
+        val dynamicTitle = routeTitle.ifBlank {
             item.bestEvent?.cameraZone?.ifBlank { item.bundle.title } ?: item.bundle.title
         }
         val keepManual = item.bundle.isManualCover

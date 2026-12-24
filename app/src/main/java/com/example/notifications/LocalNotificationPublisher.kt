@@ -181,16 +181,16 @@ class LocalNotificationPublisher(private val context: Context) {
             EventActionVault.getPendingIntent(it.id, it.sourceKey)
         } ?: fallbackBundlePendingIntent
 
-        val summaryTitle = if (events.size >= 2) {
-            "${bundle.appName} · ${events.size} alerts folded"
-        } else {
+        val routeText = item.routePath.ifBlank {
             best?.cameraZone?.ifBlank { bundle.title } ?: bundle.title
         }
-        val routeText = if (item.routePath.isNotBlank()) item.routePath else bundle.title
-        val winnerSubtitle = best?.let {
-            val rankPrefix = if (it.priorityRank > 0) "#${it.priorityRank} " else ""
-            "$rankPrefix${it.cameraZone} · $routeText"
-        } ?: routeText
+        val summaryTitle = routeText
+        val collapsedSubtitle = best?.caption?.trim().orEmpty()
+        val winnerSubtitle = best?.let { ev ->
+            val rankPrefix = if (ev.priorityRank > 0) "#${ev.priorityRank} ${ev.cameraZone}" else ev.cameraZone
+            val cap = ev.caption.trim()
+            if (cap.isNotEmpty()) "$rankPrefix · $cap" else rankPrefix
+        }.orEmpty()
 
         val timeFmt = DateFormat.getTimeFormat(context)
         val receivedAtMillis = events.lastOrNull()?.capturedAtMillis ?: bundle.updatedAtMillis
@@ -228,7 +228,12 @@ class LocalNotificationPublisher(private val context: Context) {
 
         val collapsedViews = RemoteViews(context.packageName, R.layout.notif_bundle_collapsed).apply {
             setTextViewText(R.id.notif_title, summaryTitle)
-            setTextViewText(R.id.notif_subtitle, routeText)
+            if (collapsedSubtitle.isNotEmpty()) {
+                setViewVisibility(R.id.notif_subtitle, View.VISIBLE)
+                setTextViewText(R.id.notif_subtitle, collapsedSubtitle)
+            } else {
+                setViewVisibility(R.id.notif_subtitle, View.GONE)
+            }
             setTextViewText(R.id.notif_time, receivedTimeText)
             if (coverThumb != null) {
                 setImageViewBitmap(R.id.notif_cover_thumb, coverThumb)
@@ -240,7 +245,12 @@ class LocalNotificationPublisher(private val context: Context) {
 
         val expandedViews = RemoteViews(context.packageName, R.layout.notif_bundle_expanded).apply {
             setTextViewText(R.id.notif_title, summaryTitle)
-            setTextViewText(R.id.notif_subtitle, winnerSubtitle)
+            if (winnerSubtitle.isNotEmpty()) {
+                setViewVisibility(R.id.notif_subtitle, View.VISIBLE)
+                setTextViewText(R.id.notif_subtitle, winnerSubtitle)
+            } else {
+                setViewVisibility(R.id.notif_subtitle, View.GONE)
+            }
             setTextViewText(R.id.notif_time, receivedTimeText)
             if (coverThumb != null) {
                 setImageViewBitmap(R.id.notif_cover_thumb, coverThumb)
@@ -293,7 +303,7 @@ class LocalNotificationPublisher(private val context: Context) {
             .setSmallIcon(R.drawable.ic_stat_alertfold)
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))
             .setContentTitle(summaryTitle)
-            .setContentText(routeText)
+            .setContentText(collapsedSubtitle.ifEmpty { winnerSubtitle })
             .setWhen(receivedAtMillis)
             .setShowWhen(true)
             .setPriority(
@@ -313,11 +323,11 @@ class LocalNotificationPublisher(private val context: Context) {
                 .bigPicture(coverThumb)
                 .bigLargeIcon(null as Bitmap?)
                 .setBigContentTitle(summaryTitle)
-                .setSummaryText(routeText)
+                .setSummaryText(winnerSubtitle)
         } else {
             NotificationCompat.InboxStyle()
                 .setBigContentTitle(summaryTitle)
-                .setSummaryText(routeText)
+                .setSummaryText(winnerSubtitle)
                 .also { inbox ->
                     events.forEach { ev ->
                         inbox.addLine("${ev.cameraZone}: ${ev.caption}")
@@ -329,7 +339,7 @@ class LocalNotificationPublisher(private val context: Context) {
             .setSmallIcon(R.drawable.ic_stat_alertfold)
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))
             .setContentTitle(summaryTitle)
-            .setContentText(routeText)
+            .setContentText(collapsedSubtitle.ifEmpty { winnerSubtitle })
             .setWhen(receivedAtMillis)
             .setShowWhen(true)
             .setPriority(

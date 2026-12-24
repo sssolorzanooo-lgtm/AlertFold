@@ -402,7 +402,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val frames = items.take(4).mapIndexed { idx, (uri, cameraTitle) ->
                 Triple(
                     cameraTitle.ifBlank { "Extra Camera" },
-                    "Notification snapshot #${idx + 1}",
+                    "Snapshot #${idx + 1}",
                     uri.toString()
                 )
             }
