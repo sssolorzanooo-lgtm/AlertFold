@@ -311,6 +311,8 @@ fun AlertFoldApp(viewModel: MainViewModel) {
                             onSelectSettleDelay = viewModel::setThumbnailSettleSeconds,
                             onSelectDefaultWindow = viewModel::setDefaultWindowSeconds,
                             onChangeContinueWindow = viewModel::setContinueBundleWindowSeconds,
+                            onChangeMaxShadeRows = viewModel::setMaxShadeExtraRows,
+                            onToggleOverflowLink = viewModel::setShowNotifOverflowLink,
                             onSendShadePreview = viewModel::sendShadePreviewNotification,
                             onEditCameraOrder = { viewModel.selectTab(AppTab.RULES) },
                             onBackupDevices = viewModel::backupDevicesToDocuments,

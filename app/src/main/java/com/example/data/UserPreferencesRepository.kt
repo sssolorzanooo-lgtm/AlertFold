@@ -21,7 +21,9 @@ data class UserPreferences(
     val thumbnailSettleSeconds: Int = 5,
     val autoDismissOriginals: Boolean = true,
     val continueBundleWindowSeconds: Int = 180,
-    val autoDeleteDays: Int = 7
+    val autoDeleteDays: Int = 7,
+    val maxShadeExtraRows: Int = 6,
+    val showNotifOverflowLink: Boolean = true
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -33,6 +35,8 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_DISMISS_ORIGINALS = booleanPreferencesKey("auto_dismiss_originals")
         val CONTINUE_BUNDLE_WINDOW_SECONDS = intPreferencesKey("continue_bundle_window_seconds")
         val AUTO_DELETE_DAYS = intPreferencesKey("auto_delete_days")
+        val MAX_SHADE_EXTRA_ROWS = intPreferencesKey("max_shade_extra_rows")
+        val SHOW_NOTIF_OVERFLOW_LINK = booleanPreferencesKey("show_notif_overflow_link")
     }
 
     val preferences: Flow<UserPreferences> = context.alertFoldDataStore.data.map { prefs ->
@@ -44,7 +48,9 @@ class UserPreferencesRepository(private val context: Context) {
             autoDismissOriginals = prefs[Keys.AUTO_DISMISS_ORIGINALS] ?: true,
             continueBundleWindowSeconds = (prefs[Keys.CONTINUE_BUNDLE_WINDOW_SECONDS] ?: 180)
                 .coerceIn(60, 600),
-            autoDeleteDays = (prefs[Keys.AUTO_DELETE_DAYS] ?: 7).coerceAtLeast(0)
+            autoDeleteDays = (prefs[Keys.AUTO_DELETE_DAYS] ?: 7).coerceAtLeast(0),
+            maxShadeExtraRows = (prefs[Keys.MAX_SHADE_EXTRA_ROWS] ?: 6).coerceIn(2, 12),
+            showNotifOverflowLink = prefs[Keys.SHOW_NOTIF_OVERFLOW_LINK] ?: true
         )
     }
 
@@ -78,6 +84,18 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setAutoDeleteDays(days: Int) {
         context.alertFoldDataStore.edit {
             it[Keys.AUTO_DELETE_DAYS] = days.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun setMaxShadeExtraRows(rows: Int) {
+        context.alertFoldDataStore.edit {
+            it[Keys.MAX_SHADE_EXTRA_ROWS] = rows.coerceIn(2, 12)
+        }
+    }
+
+    suspend fun setShowNotifOverflowLink(enabled: Boolean) {
+        context.alertFoldDataStore.edit {
+            it[Keys.SHOW_NOTIF_OVERFLOW_LINK] = enabled
         }
     }
 }

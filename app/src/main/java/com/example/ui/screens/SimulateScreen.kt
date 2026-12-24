@@ -78,10 +78,10 @@ fun SimulateScreen(
     var pendingUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
         if (uris.size >= 2) {
-            pendingUris = uris.take(4)
+            pendingUris = uris
         } else if (uris.isNotEmpty()) {
             onCustomBurstSubmitted(uris.map { it to (cameraPriorities.firstOrNull()?.title ?: "Extra Camera") })
         }
@@ -340,7 +340,7 @@ private fun AssignCameraTitlesSheet(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Tag each snapshot with the device title that appears on its notification.",
+                text = "${uris.size} snapshots selected · Tag each with the device title that appears on its notification.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

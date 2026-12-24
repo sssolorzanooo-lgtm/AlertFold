@@ -449,7 +449,9 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         val isUpdate = !postedBundleIds.add(bundleId) || forceSilentUpdate
         val posted = notificationPublisher.publishBundleNotification(
             item = current,
-            silentUpdate = isUpdate
+            silentUpdate = isUpdate,
+            maxOtherRows = prefs.maxShadeExtraRows,
+            showOverflowLink = prefs.showNotifOverflowLink
         )
         if (!posted) {
             if (!isUpdate) postedBundleIds.remove(bundleId)

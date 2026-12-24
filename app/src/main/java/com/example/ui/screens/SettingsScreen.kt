@@ -86,6 +86,8 @@ fun SettingsScreen(
     onSelectSettleDelay: (Int) -> Unit,
     onSelectDefaultWindow: (Int) -> Unit,
     onChangeContinueWindow: (Int) -> Unit,
+    onChangeMaxShadeRows: (Int) -> Unit,
+    onToggleOverflowLink: (Boolean) -> Unit,
     onSendShadePreview: () -> Unit,
     onEditCameraOrder: () -> Unit,
     onBackupDevices: () -> Unit,
@@ -667,6 +669,161 @@ fun SettingsScreen(
                             text = "10.0 min",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Expanded notification shade rows & overflow link
+        item(key = "max_shade_rows_card") {
+            val currentRows = preferences.maxShadeExtraRows.coerceIn(2, 12)
+
+            Surface(
+                color = SlateSurface,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, SignalAmber.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Notification Shade Rows",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            color = AmberContainer,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.border(
+                                1.dp,
+                                SignalAmber.copy(alpha = 0.45f),
+                                RoundedCornerShape(999.dp)
+                            )
+                        ) {
+                            Text(
+                                text = "$currentRows rows",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = SignalAmber,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Shows up to $currentRows extra alerts underneath the #1 cover card when expanded. Android may visually clip very tall custom notifications depending on screen size and font scale.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = { onChangeMaxShadeRows((currentRows - 1).coerceAtLeast(2)) },
+                            enabled = currentRows > 2,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = AmberContainer,
+                                contentColor = SignalAmber
+                            ),
+                            modifier = Modifier.testTag("shade_rows_minus")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Remove,
+                                contentDescription = "Decrease expanded notification rows",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Slider(
+                            value = currentRows.toFloat(),
+                            onValueChange = { rawRows ->
+                                onChangeMaxShadeRows(Math.round(rawRows).coerceIn(2, 12))
+                            },
+                            valueRange = 2f..12f,
+                            steps = 9,
+                            colors = SliderDefaults.colors(
+                                thumbColor = SignalAmber,
+                                activeTrackColor = SignalAmber,
+                                inactiveTrackColor = SteelBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("shade_rows_slider")
+                        )
+
+                        FilledTonalIconButton(
+                            onClick = { onChangeMaxShadeRows((currentRows + 1).coerceAtMost(12)) },
+                            enabled = currentRows < 12,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = AmberContainer,
+                                contentColor = SignalAmber
+                            ),
+                            modifier = Modifier.testTag("shade_rows_plus")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Increase expanded notification rows",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        Text(
+                            text = "2 rows",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "12 rows max",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp)
+                        ) {
+                            Text(
+                                text = "Show overflow link",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Displays \"+N more · View full timeline in EufyAlert\" when a bundle exceeds $currentRows extra rows.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.showNotifOverflowLink,
+                            onCheckedChange = onToggleOverflowLink,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ObsidianCanvas,
+                                checkedTrackColor = SignalAmber
+                            ),
+                            modifier = Modifier.testTag("settings_overflow_link_switch")
                         )
                     }
                 }

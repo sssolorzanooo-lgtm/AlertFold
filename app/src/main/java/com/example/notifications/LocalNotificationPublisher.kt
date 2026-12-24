@@ -30,8 +30,8 @@ private const val TAG = "LocalNotifPublisher"
 const val CHANNEL_BUNDLED_ALERTS = "bundled_camera_alerts"
 const val EXTRA_BUNDLE_ID = "extra_bundle_id"
 
-private const val MAX_OTHER_ROWS = 4
-private const val ROW_THUMB_MAX_PX = 112
+private const val MAX_EXPANDED_ROW_SLOTS = 12
+private const val DEFAULT_MAX_OTHER_ROWS = 6
 private const val COVER_THUMB_MAX_PX = 300
 private const val LEGACY_GROUP_KEY_PREFIX = "eufyalert_bundle_"
 
@@ -46,34 +46,18 @@ class LocalNotificationPublisher(private val context: Context) {
     )
 
     private val expandedRowIds = listOf(
-        RowViewIds(
-            R.id.notif_row_0,
-            R.id.notif_row_0_thumb,
-            R.id.notif_row_0_title,
-            R.id.notif_row_0_caption,
-            R.id.notif_row_0_time
-        ),
-        RowViewIds(
-            R.id.notif_row_1,
-            R.id.notif_row_1_thumb,
-            R.id.notif_row_1_title,
-            R.id.notif_row_1_caption,
-            R.id.notif_row_1_time
-        ),
-        RowViewIds(
-            R.id.notif_row_2,
-            R.id.notif_row_2_thumb,
-            R.id.notif_row_2_title,
-            R.id.notif_row_2_caption,
-            R.id.notif_row_2_time
-        ),
-        RowViewIds(
-            R.id.notif_row_3,
-            R.id.notif_row_3_thumb,
-            R.id.notif_row_3_title,
-            R.id.notif_row_3_caption,
-            R.id.notif_row_3_time
-        )
+        RowViewIds(R.id.notif_row_0, R.id.notif_row_0_thumb, R.id.notif_row_0_title, R.id.notif_row_0_caption, R.id.notif_row_0_time),
+        RowViewIds(R.id.notif_row_1, R.id.notif_row_1_thumb, R.id.notif_row_1_title, R.id.notif_row_1_caption, R.id.notif_row_1_time),
+        RowViewIds(R.id.notif_row_2, R.id.notif_row_2_thumb, R.id.notif_row_2_title, R.id.notif_row_2_caption, R.id.notif_row_2_time),
+        RowViewIds(R.id.notif_row_3, R.id.notif_row_3_thumb, R.id.notif_row_3_title, R.id.notif_row_3_caption, R.id.notif_row_3_time),
+        RowViewIds(R.id.notif_row_4, R.id.notif_row_4_thumb, R.id.notif_row_4_title, R.id.notif_row_4_caption, R.id.notif_row_4_time),
+        RowViewIds(R.id.notif_row_5, R.id.notif_row_5_thumb, R.id.notif_row_5_title, R.id.notif_row_5_caption, R.id.notif_row_5_time),
+        RowViewIds(R.id.notif_row_6, R.id.notif_row_6_thumb, R.id.notif_row_6_title, R.id.notif_row_6_caption, R.id.notif_row_6_time),
+        RowViewIds(R.id.notif_row_7, R.id.notif_row_7_thumb, R.id.notif_row_7_title, R.id.notif_row_7_caption, R.id.notif_row_7_time),
+        RowViewIds(R.id.notif_row_8, R.id.notif_row_8_thumb, R.id.notif_row_8_title, R.id.notif_row_8_caption, R.id.notif_row_8_time),
+        RowViewIds(R.id.notif_row_9, R.id.notif_row_9_thumb, R.id.notif_row_9_title, R.id.notif_row_9_caption, R.id.notif_row_9_time),
+        RowViewIds(R.id.notif_row_10, R.id.notif_row_10_thumb, R.id.notif_row_10_title, R.id.notif_row_10_caption, R.id.notif_row_10_time),
+        RowViewIds(R.id.notif_row_11, R.id.notif_row_11_thumb, R.id.notif_row_11_title, R.id.notif_row_11_caption, R.id.notif_row_11_time)
     )
 
     init {
@@ -140,15 +124,19 @@ class LocalNotificationPublisher(private val context: Context) {
     /**
      * Posts a single non-grouped charcoal gray notification card so Pixel 9 Pro NEVER strips
      * the winning thumbnail down to text-only words.
-     * - Both the collapsed resting view and the expanded header display the large 112x72dp
-     *   winning priority thumbnail, title, route, and received timestamp.
-     * - The expanded view lists up to 4 OTHER events underneath (no duplicate winner row),
-     *   each with its own thumbnail, title, caption, time, and direct copied Eufy clip action.
+     * - Both the collapsed resting view and the expanded header display the large 146x94dp
+     *   winning priority thumbnail, title, and received timestamp.
+     * - The expanded view lists up to [maxOtherRows] (2..12) OTHER events underneath (no
+     *   duplicate winner row), each with its own thumbnail, title, caption, time, and direct
+     *   copied Eufy clip action. Row thumbnails scale adaptively to stay under Android's ~1 MB
+     *   Binder parcel limit.
      * - Android's native expand/collapse arrow switches cleanly between the two views.
      */
     suspend fun publishBundleNotification(
         item: BundleWithEvents,
-        silentUpdate: Boolean = false
+        silentUpdate: Boolean = false,
+        maxOtherRows: Int = DEFAULT_MAX_OTHER_ROWS,
+        showOverflowLink: Boolean = true
     ): Boolean {
         createChannelIfNeeded()
 
@@ -203,15 +191,27 @@ class LocalNotificationPublisher(private val context: Context) {
         // then older waves underneath—never grouping old and new alerts of the same camera together.
         val otherEvents: List<CameraEventEntity> = item.waveSortedOtherEvents()
 
-        val hasOverflow = otherEvents.size > MAX_OTHER_ROWS
-        val maxVisibleRows = if (hasOverflow) MAX_OTHER_ROWS - 1 else MAX_OTHER_ROWS
+        val safeMaxRows = maxOtherRows.coerceIn(2, MAX_EXPANDED_ROW_SLOTS)
+        val hasOverflow = showOverflowLink && otherEvents.size > safeMaxRows
+        val maxVisibleRows = if (hasOverflow) (safeMaxRows - 1).coerceAtLeast(1) else safeMaxRows
         val visibleOthers = otherEvents.take(maxVisibleRows)
-        val overflowCount = (otherEvents.size - visibleOthers.size).coerceAtLeast(0)
+        val overflowCount = if (showOverflowLink) {
+            (otherEvents.size - visibleOthers.size).coerceAtLeast(0)
+        } else {
+            0
+        }
+
+        // Adapt small row thumbnail decode size to stay comfortably within Android's ~1 MB Binder limit.
+        val rowThumbMaxPx = when {
+            visibleOthers.size <= 4 -> 112
+            visibleOthers.size <= 8 -> 88
+            else -> 72
+        }
 
         val rowThumbs = withContext(Dispatchers.IO) {
             visibleOthers.associate { ev ->
                 ev.id to if (ev.imageRef.isNotBlank()) {
-                    ImageUtils.decodeScaledBitmap(context, ev.imageRef, ROW_THUMB_MAX_PX)
+                    ImageUtils.decodeScaledBitmap(context, ev.imageRef, rowThumbMaxPx)
                 } else null
             }
         }

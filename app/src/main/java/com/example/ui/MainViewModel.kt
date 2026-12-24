@@ -263,8 +263,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _toasts.tryEmit(UiToast.Info("Pinned selected notification as cover."))
             val updated = repository.getBundleWithEvents(bundleId) ?: return@launch
             val rule = repository.getRule(updated.bundle.ruleId)
-            if (rule?.autoNotify == true && uiState.value.preferences.autoNotifyEnabled) {
-                notificationPublisher.publishBundleNotification(updated)
+            val prefs = uiState.value.preferences
+            if (rule?.autoNotify == true && prefs.autoNotifyEnabled) {
+                notificationPublisher.publishBundleNotification(
+                    item = updated,
+                    maxOtherRows = prefs.maxShadeExtraRows,
+                    showOverflowLink = prefs.showNotifOverflowLink
+                )
             }
         }
     }
@@ -277,7 +282,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val rule = repository.getRule(updated.bundle.ruleId)
                 val prefs = uiState.value.preferences
                 if (rule?.autoNotify == true && prefs.autoNotifyEnabled) {
-                    val posted = notificationPublisher.publishBundleNotification(updated)
+                    val posted = notificationPublisher.publishBundleNotification(
+                        item = updated,
+                        maxOtherRows = prefs.maxShadeExtraRows,
+                        showOverflowLink = prefs.showNotifOverflowLink
+                    )
                     if (posted) {
                         if (prefs.autoDismissOriginals) {
                             com.example.notifications.AlertFoldNotificationListener.dismissOriginalsIfConnected(
@@ -402,7 +411,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?: repository.getRule("rule_eufy")
                 ?: return@launch
             _currentTab.value = AppTab.BUNDLES
-            val frames = items.take(4).mapIndexed { idx, (uri, cameraTitle) ->
+            val frames = items.mapIndexed { idx, (uri, cameraTitle) ->
                 Triple(
                     cameraTitle.ifBlank { "Extra Camera" },
                     "Snapshot #${idx + 1}",
@@ -418,8 +427,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _toasts.tryEmit(
                 UiToast.Info("Folded ${frames.size} notifications · Cover set to $winner.")
             )
-            if (rule.autoNotify && uiState.value.preferences.autoNotifyEnabled) {
-                notificationPublisher.publishBundleNotification(bundle)
+            val prefs = uiState.value.preferences
+            if (rule.autoNotify && prefs.autoNotifyEnabled) {
+                notificationPublisher.publishBundleNotification(
+                    item = bundle,
+                    maxOtherRows = prefs.maxShadeExtraRows,
+                    showOverflowLink = prefs.showNotifOverflowLink
+                )
             }
         }
     }
@@ -461,6 +475,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setMaxShadeExtraRows(rows: Int) {
+        viewModelScope.launch {
+            prefsRepository.setMaxShadeExtraRows(rows.coerceIn(2, 12))
+        }
+    }
+
+    fun setShowNotifOverflowLink(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setShowNotifOverflowLink(enabled)
+        }
+    }
+
     fun setAutoNotifyEnabled(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepository.setAutoNotifyEnabled(enabled)
@@ -489,7 +515,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _toasts.tryEmit(UiToast.Info("Wait for a notification or fold a custom burst first."))
                 return@launch
             }
-            val posted = notificationPublisher.publishBundleNotification(sample)
+            val prefs = uiState.value.preferences
+            val posted = notificationPublisher.publishBundleNotification(
+                item = sample,
+                maxOtherRows = prefs.maxShadeExtraRows,
+                showOverflowLink = prefs.showNotifOverflowLink
+            )
             if (posted) {
                 _toasts.tryEmit(UiToast.Info("Summary notification sent — pull down your shade!"))
             } else {
