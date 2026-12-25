@@ -12,6 +12,9 @@ import androidx.room.Transaction
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Update
+import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 class AlertFoldConverters {
@@ -48,10 +51,10 @@ interface CameraPriorityDao {
     @Query("SELECT COUNT(*) FROM camera_priorities")
     suspend fun countPriorities(): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertPriority(item: CameraPriorityEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertPriorities(items: List<CameraPriorityEntity>)
 
     @Query("DELETE FROM camera_priorities WHERE id = :id")
@@ -72,10 +75,10 @@ interface AppRuleDao {
     @Query("SELECT COUNT(*) FROM app_rules")
     suspend fun countRules(): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertRule(rule: AppRuleEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertRules(rules: List<AppRuleEntity>)
 
     @Query("SELECT * FROM app_rules ORDER BY enabled DESC, appName ASC")
@@ -116,7 +119,7 @@ interface AlertBundleDao {
     @Query("SELECT COUNT(*) FROM alert_bundles")
     suspend fun countAllBundles(): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertBundle(bundle: AlertBundleEntity)
 
     @Update
@@ -131,7 +134,18 @@ interface AlertBundleDao {
     @Query("UPDATE alert_bundles SET extendUntilMillis = :extendUntilMillis WHERE id = :bundleId")
     suspend fun setExtendUntil(bundleId: String, extendUntilMillis: Long)
 
-    @Query("UPDATE alert_bundles SET extendUntilMillis = 0 WHERE notificationId = :notificationId")
+    @Query("SELECT id FROM alert_bundles WHERE notificationId = :notificationId AND status != 'DISMISSED'")
+    suspend fun getActiveBundleIdsByNotificationId(notificationId: Int): List<String>
+
+    @Query(
+        """
+        UPDATE alert_bundles
+        SET status = CASE WHEN status = 'COLLECTING' THEN 'READY' ELSE status END,
+            windowEndsAtMillis = CASE WHEN status = 'COLLECTING' THEN 0 ELSE windowEndsAtMillis END,
+            extendUntilMillis = 0
+        WHERE notificationId = :notificationId AND status != 'DISMISSED'
+        """
+    )
     suspend fun closeExtendWindowByNotificationId(notificationId: Int)
 
     @Query("UPDATE alert_bundles SET status = 'DISMISSED', extendUntilMillis = 0, updatedAtMillis = :updatedAtMillis WHERE id = :bundleId")
@@ -219,7 +233,7 @@ interface CameraEventDao {
         AlertBundleEntity::class,
         CameraEventEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 @TypeConverters(AlertFoldConverters::class)
@@ -233,6 +247,12 @@ abstract class AlertFoldDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AlertFoldDatabase? = null
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE camera_events ADD COLUMN waveNumber INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): AlertFoldDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -240,7 +260,7 @@ abstract class AlertFoldDatabase : RoomDatabase() {
                     AlertFoldDatabase::class.java,
                     "alertfold.db"
                 )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(MIGRATION_7_8)
                     .build()
                     .also { INSTANCE = it }
             }

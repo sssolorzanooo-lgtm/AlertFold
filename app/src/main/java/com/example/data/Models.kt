@@ -105,7 +105,8 @@ data class CameraEventEntity(
     val priorityRank: Int = 0, // 1-based match position in user's device title list; 0 = unmatched
     val matchLabel: String = "",
     val sourceKey: String = "", // System StatusBarNotification key for update deduplication
-    val searchText: String = "" // Full combined notification text (title, body, big text, subtext, lines)
+    val searchText: String = "", // Full combined notification text (title, body, big text, subtext, lines)
+    val waveNumber: Int = 0 // Monotonic burst/wave counter so follow-up bursts never collapse into earlier ones
 )
 
 data class BundleWithEvents(
@@ -138,39 +139,52 @@ data class BundleWithEvents(
         }
 
     /**
-     * Groups alerts into chronological burst waves (splitting whenever consecutive alerts
-     * are separated by more than the bundle's base window, minimum 60s), orders waves
-     * newest-first, and sorts events inside each wave by Device Order (Ringing first,
-     * lower rank number first, newest timestamp breaking ties).
+     * Groups alerts into burst waves (separating explicit follow-up waves first by waveNumber,
+     * and also splitting whenever consecutive alerts within the same wave are separated by more
+     * than the bundle's base window, minimum 60s). Orders waves newest-first, and sorts events
+     * inside each wave by Device Order (Ringing first, lower rank number first, newest timestamp
+     * breaking ties).
      */
     fun eventWaves(waveGapMillis: Long = defaultWaveGapMillis()): List<EventWave> {
         if (events.isEmpty()) return emptyList()
         val gap = waveGapMillis.coerceAtLeast(60_000L)
-        val chronological = events.sortedBy { it.capturedAtMillis }
-        val rawWaves = mutableListOf<MutableList<CameraEventEntity>>()
-        for (ev in chronological) {
-            val currentWave = rawWaves.lastOrNull()
-            if (currentWave == null || ev.capturedAtMillis - currentWave.last().capturedAtMillis > gap) {
-                rawWaves.add(mutableListOf(ev))
-            } else {
-                currentWave.add(ev)
+        val groupedByWave = events.groupBy { it.waveNumber }
+        val resultWaves = mutableListOf<Triple<Int, Long, EventWave>>()
+
+        for ((waveNum, waveGroupEvents) in groupedByWave) {
+            val chronological = waveGroupEvents.sortedBy { it.capturedAtMillis }
+            val subWaves = mutableListOf<MutableList<CameraEventEntity>>()
+            for (ev in chronological) {
+                val currentWave = subWaves.lastOrNull()
+                if (currentWave == null || ev.capturedAtMillis - currentWave.last().capturedAtMillis > gap) {
+                    subWaves.add(mutableListOf(ev))
+                } else {
+                    currentWave.add(ev)
+                }
             }
-        }
-        return rawWaves
-            .map { waveEvents ->
+            for (waveEvents in subWaves) {
                 val latestAt = waveEvents.maxOf { it.capturedAtMillis }
                 val sortedInWave = waveEvents.sortedWith(
                     compareByDescending<CameraEventEntity> { CameraPriorityMatcher.isRingingEvent(it) }
                         .thenBy { if (it.priorityRank > 0) it.priorityRank else Int.MAX_VALUE }
                         .thenByDescending { it.capturedAtMillis }
                 )
-                EventWave(
-                    startedAtMillis = waveEvents.minOf { it.capturedAtMillis },
-                    latestAtMillis = latestAt,
-                    events = sortedInWave
+                resultWaves.add(
+                    Triple(
+                        waveNum,
+                        latestAt,
+                        EventWave(
+                            startedAtMillis = waveEvents.minOf { it.capturedAtMillis },
+                            latestAtMillis = latestAt,
+                            events = sortedInWave
+                        )
+                    )
                 )
             }
-            .sortedByDescending { it.latestAtMillis }
+        }
+        return resultWaves
+            .sortedWith(compareByDescending<Triple<Int, Long, EventWave>> { it.first }.thenByDescending { it.second })
+            .map { it.third }
     }
 
     fun waveSortedEvents(waveGapMillis: Long = defaultWaveGapMillis()): List<CameraEventEntity> =

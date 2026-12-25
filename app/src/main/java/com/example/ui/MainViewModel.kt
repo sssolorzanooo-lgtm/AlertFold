@@ -418,19 +418,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     uri.toString()
                 )
             }
+            val prefs = uiState.value.preferences
             val bundle = repository.createBundleFromImages(
                 rule = rule,
                 title = "Custom Camera Burst",
-                frames = frames
+                frames = frames,
+                continueWindowSeconds = prefs.continueBundleWindowSeconds
             )
             val winner = bundle.bestEvent?.cameraZone ?: "latest"
-            _toasts.tryEmit(
-                UiToast.Info("Folded ${frames.size} notifications · Cover set to $winner.")
-            )
-            val prefs = uiState.value.preferences
+            val wasStacked = bundle.events.size > frames.size
+            val stackedMessage = if (wasStacked) {
+                "Added ${frames.size} to active bundle (${bundle.events.size} total) · Cover set to $winner."
+            } else {
+                "Folded ${frames.size} notifications · Cover set to $winner."
+            }
+            _toasts.tryEmit(UiToast.Info(stackedMessage))
             if (rule.autoNotify && prefs.autoNotifyEnabled) {
                 notificationPublisher.publishBundleNotification(
                     item = bundle,
+                    silentUpdate = wasStacked,
                     maxOtherRows = prefs.maxShadeExtraRows,
                     showOverflowLink = prefs.showNotifOverflowLink
                 )

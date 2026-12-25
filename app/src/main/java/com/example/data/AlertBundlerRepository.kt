@@ -418,6 +418,20 @@ class AlertBundlerRepository(
         } else null
         val wasExtended = extendableBundle != null
 
+        val targetBundle = openBundle ?: extendableBundle
+        val existingBundleWithEvents = targetBundle?.let { bundleDao.getBundleWithEvents(it.id) }
+        val existingMaxWave = existingBundleWithEvents?.events?.maxOfOrNull { it.waveNumber } ?: 0
+        val existingLastEventAt = existingBundleWithEvents?.events?.maxOfOrNull { it.capturedAtMillis } ?: 0L
+        val waveGapMs = rule.windowSeconds.coerceAtLeast(30) * 1000L
+        val nextWaveNumber = when {
+            extendableBundle == null -> existingMaxWave
+            existingLastEventAt == 0L -> existingMaxWave
+            postedAtMillis - existingLastEventAt > waveGapMs -> existingMaxWave + 1
+            existingMaxWave == 0 && extendableBundle.windowEndsAtMillis > 0L && postedAtMillis >= extendableBundle.windowEndsAtMillis -> existingMaxWave + 1
+            else -> existingMaxWave
+        }
+        val extendAnchorMillis = minOf(maxOf(existingLastEventAt, postedAtMillis), nowMillis)
+
         val bundle = when {
             openBundle != null -> {
                 openBundle.copy(updatedAtMillis = nowMillis).also { bundleDao.upsertBundle(it) }
@@ -425,7 +439,7 @@ class AlertBundlerRepository(
             extendableBundle != null -> {
                 extendableBundle.copy(
                     updatedAtMillis = nowMillis,
-                    extendUntilMillis = nowMillis + extendDurationMs
+                    extendUntilMillis = extendAnchorMillis + extendDurationMs
                 ).also { bundleDao.upsertBundle(it) }
             }
             else -> {
@@ -460,7 +474,8 @@ class AlertBundlerRepository(
             imageRef = imageRef,
             capturedAtMillis = postedAtMillis,
             sourceKey = sourceKey,
-            searchText = searchText
+            searchText = searchText,
+            waveNumber = nextWaveNumber
         )
         eventDao.insertEvent(event)
 
@@ -475,6 +490,8 @@ class AlertBundlerRepository(
         val winnerEvent = sel.updatedEvents.firstOrNull { it.id == sel.bestEventId }
         val dynamicTitle = CameraPriorityMatcher.formatHeadlineForBest(winnerEvent)
             .ifBlank { title.ifBlank { rule.appName } }
+        val latestEventAt = updatedItem.events.maxOfOrNull { it.capturedAtMillis } ?: nowMillis
+        val finalExtendAnchor = minOf(latestEventAt, nowMillis)
         bundleDao.upsertBundle(
             updatedItem.bundle.copy(
                 title = dynamicTitle,
@@ -483,7 +500,7 @@ class AlertBundlerRepository(
                 selectionRationale = sel.selectionRationale,
                 updatedAtMillis = nowMillis,
                 extendUntilMillis = if (wasExtended) {
-                    nowMillis + extendDurationMs
+                    finalExtendAnchor + extendDurationMs
                 } else {
                     updatedItem.bundle.extendUntilMillis
                 }
@@ -515,6 +532,8 @@ class AlertBundlerRepository(
 
         val nowMillis = System.currentTimeMillis()
         val extendDurationMs = continueWindowSeconds.coerceIn(60, 600) * 1000L
+        val lastEventAt = item.events.maxOfOrNull { it.capturedAtMillis } ?: nowMillis
+        val anchorMillis = minOf(lastEventAt, nowMillis)
         val keepManual = item.bundle.isManualCover
         val resolvedBestId = if (keepManual) item.bundle.bestEventId else sel.bestEventId
         val winnerEvent = sel.updatedEvents.firstOrNull { it.id == resolvedBestId }
@@ -532,7 +551,7 @@ class AlertBundlerRepository(
                     sel.selectionRationale
                 },
                 updatedAtMillis = nowMillis,
-                extendUntilMillis = nowMillis + extendDurationMs
+                extendUntilMillis = anchorMillis + extendDurationMs
             )
         )
         return bundleDao.getBundleWithEvents(bundleId)
@@ -553,10 +572,63 @@ class AlertBundlerRepository(
         rule: AppRuleEntity,
         title: String,
         frames: List<Triple<String, String, String>>,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        continueWindowSeconds: Int = 180
     ): BundleWithEvents {
-        val newId = "bundle_${UUID.randomUUID().toString().take(8)}"
+        val extendDurationMs = continueWindowSeconds.coerceIn(60, 600) * 1000L
         val priorities = priorityDao.getPrioritiesSnapshot()
+
+        // Stack simulated bursts into an open or extendable bundle for the same rule so
+        // running multiple simulations within the keep-adding window exercises real stacking.
+        val openBundle = bundleDao.findOpenCollectingBundle(rule.id, nowMillis)
+            ?: bundleDao.findExtendableBundle(rule.id, nowMillis)
+        val existingBundleWithEvents = openBundle?.let { bundleDao.getBundleWithEvents(it.id) }
+
+        if (existingBundleWithEvents != null) {
+            val targetId = existingBundleWithEvents.bundle.id
+            val nextWave = (existingBundleWithEvents.events.maxOfOrNull { it.waveNumber } ?: 0) + 1
+            val lastExistingTs = existingBundleWithEvents.events.maxOfOrNull { it.capturedAtMillis } ?: nowMillis
+            val baseStart = maxOf(nowMillis, lastExistingTs + 1_000L)
+            val newEvents = frames.mapIndexed { index, (zone, caption, imageRef) ->
+                CameraEventEntity(
+                    id = "ev_${UUID.randomUUID().toString().take(8)}",
+                    bundleId = targetId,
+                    cameraZone = zone,
+                    caption = caption,
+                    imageRef = imageRef,
+                    capturedAtMillis = baseStart + index * 1_000L,
+                    waveNumber = nextWave
+                )
+            }
+            eventDao.insertEvents(newEvents)
+            val combinedEvents = existingBundleWithEvents.events + newEvents
+            val sel = CameraPriorityMatcher.selectCover(combinedEvents, priorities, rule.thumbnailPriority)
+            eventDao.updateEvents(sel.updatedEvents)
+            val keepManual = existingBundleWithEvents.bundle.isManualCover
+            val resolvedBestId = if (keepManual) existingBundleWithEvents.bundle.bestEventId else sel.bestEventId
+            val winnerEvent = sel.updatedEvents.firstOrNull { it.id == resolvedBestId }
+            val bundleTitle = CameraPriorityMatcher.formatHeadlineForBest(winnerEvent)
+                .ifBlank { existingBundleWithEvents.bundle.title }
+            val latestEventMillis = newEvents.maxOfOrNull { it.capturedAtMillis } ?: baseStart
+            bundleDao.upsertBundle(
+                existingBundleWithEvents.bundle.copy(
+                    title = bundleTitle,
+                    status = BundleStatus.READY,
+                    movementSummary = sel.movementSummary,
+                    selectionRationale = if (keepManual) {
+                        existingBundleWithEvents.bundle.selectionRationale
+                    } else {
+                        sel.selectionRationale
+                    },
+                    bestEventId = resolvedBestId,
+                    updatedAtMillis = latestEventMillis,
+                    extendUntilMillis = latestEventMillis + extendDurationMs
+                )
+            )
+            return bundleDao.getBundleWithEvents(targetId)!!
+        }
+
+        val newId = "bundle_${UUID.randomUUID().toString().take(8)}"
         val rawEvents = frames.mapIndexed { index, (zone, caption, imageRef) ->
             CameraEventEntity(
                 id = "ev_${UUID.randomUUID().toString().take(8)}",
@@ -564,12 +636,14 @@ class AlertBundlerRepository(
                 cameraZone = zone,
                 caption = caption,
                 imageRef = imageRef,
-                capturedAtMillis = nowMillis + index * 4_000L
+                capturedAtMillis = nowMillis + index * 1_000L,
+                waveNumber = 0
             )
         }
         val sel = CameraPriorityMatcher.selectCover(rawEvents, priorities, rule.thumbnailPriority)
         val winnerEvent = sel.updatedEvents.firstOrNull { it.id == sel.bestEventId }
         val bundleTitle = CameraPriorityMatcher.formatHeadlineForBest(winnerEvent).ifBlank { title }
+        val latestEventMillis = rawEvents.maxOfOrNull { it.capturedAtMillis } ?: nowMillis
         val bundle = AlertBundleEntity(
             id = newId,
             ruleId = rule.id,
@@ -584,11 +658,11 @@ class AlertBundlerRepository(
             windowSeconds = rule.windowSeconds,
             windowEndsAtMillis = nowMillis,
             startedAtMillis = nowMillis,
-            updatedAtMillis = nowMillis + (rawEvents.size - 1).coerceAtLeast(0) * 4_000L,
+            updatedAtMillis = latestEventMillis,
             bestEventId = sel.bestEventId,
             isExpanded = false,
             notificationId = safeNotificationId(newId),
-            extendUntilMillis = 0L
+            extendUntilMillis = latestEventMillis + extendDurationMs
         )
         bundleDao.upsertBundle(bundle)
         eventDao.insertEvents(sel.updatedEvents)
@@ -623,9 +697,11 @@ class AlertBundlerRepository(
         return bundleDao.getBundleWithEvents(bundleId)
     }
 
-    suspend fun closeExtendWindowForNotificationId(notificationId: Int) {
-        if (notificationId == 0) return
+    suspend fun closeExtendWindowForNotificationId(notificationId: Int): List<String> {
+        if (notificationId == 0) return emptyList()
+        val ids = bundleDao.getActiveBundleIdsByNotificationId(notificationId)
         bundleDao.closeExtendWindowByNotificationId(notificationId)
+        return ids
     }
 
     suspend fun dismissBundle(bundleId: String) {

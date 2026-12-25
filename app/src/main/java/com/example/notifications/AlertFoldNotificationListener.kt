@@ -268,17 +268,29 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         val statusBarNotif = sbn ?: return
         val key = statusBarNotif.key
 
-        // If the user swiped away (or cleared all) our own summary notification during the
-        // follow-up window, close that bundle's extend window so the next alert starts fresh.
+        // If the user swiped away (or cleared all) our own summary notification during either
+        // the initial collection window or the follow-up window, close both windows so later
+        // alerts start fresh and never resurrect the dismissed card.
         if (statusBarNotif.packageName == applicationContext.packageName) {
             val isUserDismiss = reason == REASON_CANCEL || reason == REASON_CANCEL_ALL
             if (isUserDismiss) {
                 val notifId = statusBarNotif.id
                 serviceScope.launch {
-                    repository.closeExtendWindowForNotificationId(notifId)
-                    Log.i(TAG, "User dismissed summary notifId=$notifId (reason=$reason); closed follow-up window.")
+                    val closedIds = repository.closeExtendWindowForNotificationId(notifId)
+                    closedIds.forEach { id ->
+                        windowFinalizeJobs.remove(id)?.cancel()
+                        postedBundleIds.remove(id)
+                    }
+                    Log.i(TAG, "User dismissed summary notifId=$notifId (reason=$reason); closed bundles=$closedIds.")
                 }
             }
+            return
+        }
+
+        // Ignore removals triggered by our own listener cancelNotification() calls.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            (reason == REASON_LISTENER_CANCEL || reason == REASON_LISTENER_CANCEL_ALL)
+        ) {
             return
         }
 
@@ -489,6 +501,11 @@ class AlertFoldNotificationListener : NotificationListenerService() {
     private fun dismissSourceKeys(sourceKeys: List<String>) {
         val now = System.currentTimeMillis()
         sourceKeys.forEach { key ->
+            // Never dismiss a notification slot if a newer incoming alert is currently settling on it.
+            if (pendingCaptures.containsKey(key)) {
+                Log.i(TAG, "Skipping dismiss for key=$key; newer alert is settling on that key.")
+                return@forEach
+            }
             selfDismissedAtMillis[key] = now
             runCatching {
                 cancelNotification(key)
