@@ -68,9 +68,9 @@ import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.SteelBorder
 
-private val DEFAULT_WINDOW_PRESETS = listOf(15, 30, 60, 120, 300)
+private val DEFAULT_WINDOW_PRESETS = listOf(15, 30, 45, 60, 120, 300)
 private val SETTLE_DELAY_PRESETS = listOf(2, 3, 5, 8)
-private val AUTO_DELETE_DAY_PRESETS = listOf(1, 3, 7, 14, 30, 0)
+private val AUTO_DELETE_DAY_PRESETS = listOf(1, 2, 3, 7, 14, 30, 0)
 
 @Composable
 fun SettingsScreen(

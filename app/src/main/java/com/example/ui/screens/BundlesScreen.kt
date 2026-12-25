@@ -125,7 +125,7 @@ fun BundlesScreen(
     onClearAllBundles: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val amberGlow = SignalAmber.copy(alpha = 0.14f)
+    val amberGlow = SignalAmber.copy(alpha = 0.07f)
     var showClearDialog by remember { mutableStateOf(false) }
 
     if (showClearDialog) {
@@ -639,6 +639,8 @@ private fun AlertBundleCard(
                         contentDescription = "Expand bundle",
                         tint = SignalAmber,
                         modifier = Modifier
+                            .align(Alignment.Top)
+                            .padding(top = 2.dp)
                             .size(24.dp)
                             .rotate(chevronRotation)
                     )
@@ -707,31 +709,59 @@ private fun AlertBundleCard(
                             }
                         }
 
-                        // Winning device title priority badge
-                        Surface(
-                            color = badgeColor.copy(alpha = 0.92f),
-                            shape = RoundedCornerShape(10.dp),
+                        // Winning device title priority badge + top-right collapse arrow
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(12.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            Surface(
+                                color = badgeColor.copy(alpha = 0.92f),
+                                shape = RoundedCornerShape(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = badgeIcon,
-                                    contentDescription = null,
-                                    tint = ObsidianCanvas,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = badgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ObsidianCanvas,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = badgeIcon,
+                                        contentDescription = null,
+                                        tint = ObsidianCanvas,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = badgeText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ObsidianCanvas,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+
+                            androidx.compose.material3.IconButton(
+                                onClick = onToggleExpand,
+                                modifier = Modifier.testTag("top_collapse_bundle_${bundle.id}")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(ObsidianCanvas.copy(alpha = 0.78f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ExpandMore,
+                                        contentDescription = "Collapse bundle",
+                                        tint = SignalAmber,
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .rotate(chevronRotation)
+                                    )
+                                }
                             }
                         }
 
@@ -1128,14 +1158,14 @@ private fun TimelineEventRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                PriorityPill(
-                    label = if (event.priorityRank > 0) "Priority #${event.priorityRank}" else "Unranked",
-                    accent = when {
-                        isBest -> ClearEmerald
-                        event.priorityRank > 0 -> SignalAmber
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
+                if (event.priorityRank == 1 || (isBest && event.priorityRank <= 1)) {
+                    PriorityPill(
+                        label = if (event.priorityRank == 1) "Priority #1" else "Cover",
+                        accent = ClearEmerald
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "Open clip",

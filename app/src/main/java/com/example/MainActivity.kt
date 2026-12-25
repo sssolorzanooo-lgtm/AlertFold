@@ -165,7 +165,7 @@ fun AlertFoldApp(viewModel: MainViewModel) {
             bottomBar = {
                 if (!useRail) {
                     NavigationBar(
-                        containerColor = SlateSurface,
+                        containerColor = ObsidianCanvas,
                         tonalElevation = 0.dp
                     ) {
                         AppTab.entries.forEach { tab ->
@@ -206,7 +206,7 @@ fun AlertFoldApp(viewModel: MainViewModel) {
             ) {
                 if (useRail) {
                     NavigationRail(
-                        containerColor = SlateSurface,
+                        containerColor = ObsidianCanvas,
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         AppTab.entries.forEach { tab ->

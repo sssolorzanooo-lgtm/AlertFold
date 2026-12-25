@@ -2,35 +2,35 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Core deep midnight-obsidian & slate surfaces matching the cool cyan app icon
-val ObsidianCanvas = Color(0xFF070B10)
-val SlateSurface = Color(0xFF0F1620)
-val GraphiteContainer = Color(0xFF16202E)
-val ElevatedContainer = Color(0xFF1E2B3D)
-val SteelBorder = Color(0xFF223246)
-val SoftHairline = Color(0xFF30455E)
+// Core OLED black & neutral charcoal surfaces matching the attached dark security app inspiration
+val ObsidianCanvas = Color(0xFF000000)
+val SlateSurface = Color(0xFF1C1E20)
+val GraphiteContainer = Color(0xFF232629)
+val ElevatedContainer = Color(0xFF2B2F33)
+val SteelBorder = Color(0xFF2F3439)
+val SoftHairline = Color(0xFF3E444B)
 
-// Primary electric cyan-blue brand accent matching the EufyAlert launcher icon
+// Primary electric cyan brand accent matching the active toggles, icons, and tabs in the inspiration
 // (Token names preserved to minimize churn across screens.)
-val SignalAmber = Color(0xFF14C8F8)
-val SignalAmberBright = Color(0xFF7BE6FF)
-val OnSignalAmber = Color(0xFF031A26)
-val AmberContainer = Color(0xFF0A2A3B)
-val OnAmberContainer = Color(0xFFBDF1FF)
+val SignalAmber = Color(0xFF00CEFA)
+val SignalAmberBright = Color(0xFF5CE1FF)
+val OnSignalAmber = Color(0xFF001A22)
+val AmberContainer = Color(0xFF082E3A)
+val OnAmberContainer = Color(0xFFBDF4FF)
 
 // Secondary & semantic accents
-val CoolSteel = Color(0xFF8FA6BF)
-val MutedSlate = Color(0xFF637A96)
-val FrostWhite = Color(0xFFF0F7FC)
-val OffWhite = Color(0xFFD5E3F0)
+val CoolSteel = Color(0xFF9AA1A8)
+val MutedSlate = Color(0xFF6E767E)
+val FrostWhite = Color(0xFFF5F7F8)
+val OffWhite = Color(0xFFDADFE3)
 
 val ClearEmerald = Color(0xFF34D399)
-val EmeraldContainer = Color(0xFF0D2D26)
+val EmeraldContainer = Color(0xFF0C2A21)
 val OnEmeraldContainer = Color(0xFFA7F3D0)
 
 val AlertCoral = Color(0xFFF87171)
 val CoralContainer = Color(0xFF3B1518)
 val OnCoralContainer = Color(0xFFFECACA)
 
-val InfoSky = Color(0xFF60B5FA)
-val InfoSkyContainer = Color(0xFF10243D)
+val InfoSky = Color(0xFF38BDF8)
+val InfoSkyContainer = Color(0xFF0A2636)

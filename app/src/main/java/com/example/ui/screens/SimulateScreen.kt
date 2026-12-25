@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,7 +87,6 @@ fun SimulateScreen(
     }
 
     val selectedRule = rules.firstOrNull { it.id == selectedRuleId } ?: rules.firstOrNull()
-    val enabledCameraTitles = cameraPriorities.filter { it.enabled }.sortedBy { it.sortOrder }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -110,42 +108,6 @@ fun SimulateScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-        }
-
-        if (enabledCameraTitles.isNotEmpty()) {
-            item(key = "priority_preview") {
-                Surface(
-                    color = SlateSurface,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, ClearEmerald.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.FormatListNumbered,
-                                contentDescription = null,
-                                tint = ClearEmerald,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "ACTIVE DEVICE ORDER",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ClearEmerald,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = enabledCameraTitles.joinToString(" → ") { it.title },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
             }
         }
 
