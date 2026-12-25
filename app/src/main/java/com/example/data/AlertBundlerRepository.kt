@@ -412,9 +412,18 @@ class AlertBundlerRepository(
             }
         }
 
-        val openBundle = bundleDao.findOpenCollectingBundle(rule.id, nowMillis)
+        val isRealNotification = sourceKey.isNotBlank()
+        val openBundle = if (isRealNotification) {
+            bundleDao.findOpenCollectingRealBundle(rule.id, nowMillis)
+        } else {
+            bundleDao.findOpenCollectingSimulatedBundle(rule.id, nowMillis)
+        }
         val extendableBundle = if (openBundle == null) {
-            bundleDao.findExtendableBundle(rule.id, nowMillis)
+            if (isRealNotification) {
+                bundleDao.findExtendableRealBundle(rule.id, nowMillis)
+            } else {
+                bundleDao.findExtendableSimulatedBundle(rule.id, nowMillis)
+            }
         } else null
         val wasExtended = extendableBundle != null
 
@@ -578,10 +587,10 @@ class AlertBundlerRepository(
         val extendDurationMs = continueWindowSeconds.coerceIn(60, 600) * 1000L
         val priorities = priorityDao.getPrioritiesSnapshot()
 
-        // Stack simulated bursts into an open or extendable bundle for the same rule so
-        // running multiple simulations within the keep-adding window exercises real stacking.
-        val openBundle = bundleDao.findOpenCollectingBundle(rule.id, nowMillis)
-            ?: bundleDao.findExtendableBundle(rule.id, nowMillis)
+        // Stack simulated bursts only with other simulated bundles (blank sourceKey) for the
+        // same rule inside the keep-adding window; never merge with real notifications.
+        val openBundle = bundleDao.findOpenCollectingSimulatedBundle(rule.id, nowMillis)
+            ?: bundleDao.findExtendableSimulatedBundle(rule.id, nowMillis)
         val existingBundleWithEvents = openBundle?.let { bundleDao.getBundleWithEvents(it.id) }
 
         if (existingBundleWithEvents != null) {

@@ -141,9 +141,8 @@ data class BundleWithEvents(
     /**
      * Groups alerts into burst waves (separating explicit follow-up waves first by waveNumber,
      * and also splitting whenever consecutive alerts within the same wave are separated by more
-     * than the bundle's base window, minimum 60s). Orders waves newest-first, and sorts events
-     * inside each wave by Device Order (Ringing first, lower rank number first, newest timestamp
-     * breaking ties).
+     * than the bundle's base window, minimum 60s). Orders waves newest-first and sorts events
+     * inside each wave strictly newest-first (the cover remains the #1 priority pick).
      */
     fun eventWaves(waveGapMillis: Long = defaultWaveGapMillis()): List<EventWave> {
         if (events.isEmpty()) return emptyList()
@@ -164,11 +163,7 @@ data class BundleWithEvents(
             }
             for (waveEvents in subWaves) {
                 val latestAt = waveEvents.maxOf { it.capturedAtMillis }
-                val sortedInWave = waveEvents.sortedWith(
-                    compareByDescending<CameraEventEntity> { CameraPriorityMatcher.isRingingEvent(it) }
-                        .thenBy { if (it.priorityRank > 0) it.priorityRank else Int.MAX_VALUE }
-                        .thenByDescending { it.capturedAtMillis }
-                )
+                val sortedInWave = waveEvents.sortedByDescending { it.capturedAtMillis }
                 resultWaves.add(
                     Triple(
                         waveNum,
@@ -188,11 +183,13 @@ data class BundleWithEvents(
     }
 
     fun waveSortedEvents(waveGapMillis: Long = defaultWaveGapMillis()): List<CameraEventEntity> =
-        eventWaves(waveGapMillis).flatMap { it.events }
+        events.sortedByDescending { it.capturedAtMillis }
 
     fun waveSortedOtherEvents(waveGapMillis: Long = defaultWaveGapMillis()): List<CameraEventEntity> {
         val winnerId = bestEvent?.id
-        return waveSortedEvents(waveGapMillis).filterNot { it.id == winnerId }
+        return events
+            .filterNot { it.id == winnerId }
+            .sortedByDescending { it.capturedAtMillis }
     }
 
     private fun defaultWaveGapMillis(): Long =

@@ -208,7 +208,8 @@ class AlertFoldNotificationListener : NotificationListenerService() {
                         bitmap = displacedCapture.extracted.bitmap,
                         contentIntent = displacedCapture.extracted.contentIntent,
                         postedAtMillis = displacedCapture.postedAtMillis,
-                        sameAlertWindowMs = sameAlertWindowMs
+                        sameAlertWindowMs = sameAlertWindowMs,
+                        pendingToRemove = displacedCapture
                     )
                 }
 
@@ -235,16 +236,16 @@ class AlertFoldNotificationListener : NotificationListenerService() {
                     bitmap = effectiveExtracted.bitmap,
                     contentIntent = effectiveExtracted.contentIntent,
                     postedAtMillis = postedAtMillis,
-                    sameAlertWindowMs = sameAlertWindowMs
+                    sameAlertWindowMs = sameAlertWindowMs,
+                    pendingToRemove = pending
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
                 Log.e(TAG, "Error handling notification key=$notifKey pkg=$sourcePkg", e)
             } finally {
-                val current = pendingCaptures[notifKey]
-                if (current != null && current.receivedAtMillis == pending.receivedAtMillis && current.postedAtMillis == pending.postedAtMillis) {
-                    pendingCaptures.remove(notifKey)
+                pendingCaptures.computeIfPresent(notifKey) { _, current ->
+                    if (current === pending) null else current
                 }
             }
         }
@@ -316,7 +317,8 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         bitmap: Bitmap?,
         contentIntent: android.app.PendingIntent?,
         postedAtMillis: Long,
-        sameAlertWindowMs: Long = AlertUpdateMatcher.DEFAULT_UPDATE_WINDOW_MS
+        sameAlertWindowMs: Long = AlertUpdateMatcher.DEFAULT_UPDATE_WINDOW_MS,
+        pendingToRemove: PendingCapture? = null
     ) {
         val savedImageRef = if (bitmap != null) {
             ImageUtils.savePrivateThumbnail(applicationContext, bitmap).orEmpty()
@@ -348,6 +350,15 @@ class AlertFoldNotificationListener : NotificationListenerService() {
             result
         }
         val updatedBundle = captureResult.bundle
+
+        // Remove ONLY this exact settled capture from pendingCaptures before dismissing
+        // originals so its own original notification can be cleared without ever removing
+        // a newer capture that reused the same notification key.
+        if (pendingToRemove != null) {
+            pendingCaptures.computeIfPresent(sourceKey) { _, current ->
+                if (current === pendingToRemove) null else current
+            }
+        }
 
         Log.i(
             TAG,

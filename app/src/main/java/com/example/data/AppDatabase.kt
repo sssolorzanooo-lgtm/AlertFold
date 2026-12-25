@@ -109,8 +109,62 @@ interface AlertBundleDao {
     @Query("SELECT * FROM alert_bundles WHERE ruleId = :ruleId AND status = 'COLLECTING' AND windowEndsAtMillis > :nowMillis ORDER BY updatedAtMillis DESC LIMIT 1")
     suspend fun findOpenCollectingBundle(ruleId: String, nowMillis: Long): AlertBundleEntity?
 
+    @Query(
+        """
+        SELECT * FROM alert_bundles
+        WHERE ruleId = :ruleId
+          AND status = 'COLLECTING'
+          AND windowEndsAtMillis > :nowMillis
+          AND EXISTS (SELECT 1 FROM camera_events e WHERE e.bundleId = alert_bundles.id AND e.sourceKey != '')
+        ORDER BY updatedAtMillis DESC
+        LIMIT 1
+        """
+    )
+    suspend fun findOpenCollectingRealBundle(ruleId: String, nowMillis: Long): AlertBundleEntity?
+
+    @Query(
+        """
+        SELECT * FROM alert_bundles
+        WHERE ruleId = :ruleId
+          AND status = 'COLLECTING'
+          AND windowEndsAtMillis > :nowMillis
+          AND EXISTS (SELECT 1 FROM camera_events e WHERE e.bundleId = alert_bundles.id)
+          AND NOT EXISTS (SELECT 1 FROM camera_events e WHERE e.bundleId = alert_bundles.id AND e.sourceKey != '')
+        ORDER BY updatedAtMillis DESC
+        LIMIT 1
+        """
+    )
+    suspend fun findOpenCollectingSimulatedBundle(ruleId: String, nowMillis: Long): AlertBundleEntity?
+
     @Query("SELECT * FROM alert_bundles WHERE ruleId = :ruleId AND status = 'READY' AND extendUntilMillis > :nowMillis ORDER BY updatedAtMillis DESC LIMIT 1")
     suspend fun findExtendableBundle(ruleId: String, nowMillis: Long): AlertBundleEntity?
+
+    @Query(
+        """
+        SELECT * FROM alert_bundles
+        WHERE ruleId = :ruleId
+          AND status = 'READY'
+          AND extendUntilMillis > :nowMillis
+          AND EXISTS (SELECT 1 FROM camera_events e WHERE e.bundleId = alert_bundles.id AND e.sourceKey != '')
+        ORDER BY updatedAtMillis DESC
+        LIMIT 1
+        """
+    )
+    suspend fun findExtendableRealBundle(ruleId: String, nowMillis: Long): AlertBundleEntity?
+
+    @Query(
+        """
+        SELECT * FROM alert_bundles
+        WHERE ruleId = :ruleId
+          AND status = 'READY'
+          AND extendUntilMillis > :nowMillis
+          AND EXISTS (SELECT 1 FROM camera_events e WHERE e.bundleId = alert_bundles.id)
+          AND NOT EXISTS (SELECT 1 FROM camera_events e WHERE e.bundleId = alert_bundles.id AND e.sourceKey != '')
+        ORDER BY updatedAtMillis DESC
+        LIMIT 1
+        """
+    )
+    suspend fun findExtendableSimulatedBundle(ruleId: String, nowMillis: Long): AlertBundleEntity?
 
     @Transaction
     @Query("SELECT * FROM alert_bundles WHERE status = 'COLLECTING' ORDER BY windowEndsAtMillis ASC")
@@ -261,6 +315,7 @@ abstract class AlertFoldDatabase : RoomDatabase() {
                     "alertfold.db"
                 )
                     .addMigrations(MIGRATION_7_8)
+                    .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2, 3, 4, 5, 6)
                     .build()
                     .also { INSTANCE = it }
             }
