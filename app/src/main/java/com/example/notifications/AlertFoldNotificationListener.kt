@@ -540,19 +540,23 @@ class AlertFoldNotificationListener : NotificationListenerService() {
         val extras = notification.extras
         val contentIntent = notification.contentIntent
 
-        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
-                ?.takeIf { it.isNotEmpty() }
-            ?: extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
-                .orEmpty()
+        val title = listOfNotNull(
+            extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+            extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString(),
+            extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+        )
+            .map { com.example.data.CameraPriorityMatcher.stripAnkerEufy(it) }
+            .firstOrNull { it.isNotEmpty() }
+            .orEmpty()
 
-        val caption = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
-                ?.takeIf { it.isNotEmpty() }
-            ?: extras?.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()?.trim()
-                .orEmpty()
+        val caption = listOfNotNull(
+            extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+            extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+            extras?.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()
+        )
+            .map { com.example.data.CameraPriorityMatcher.stripAnkerEufy(it) }
+            .firstOrNull { it.isNotEmpty() }
+            .orEmpty()
 
         val allTextParts = buildList {
             extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.let(::add)

@@ -230,9 +230,30 @@ object CameraPriorityMatcher {
     }
 
     private val whitespaceRegex = Regex("\\s+")
+    private val ankerEufyRegex = Regex(
+        "(?:\\s*[-–—·•|:,]\\s*)?\\banker\\s+eufy\\b(?:\\s*[-–—·•|:,]\\s*)?",
+        RegexOption.IGNORE_CASE
+    )
+    private val edgeSeparatorsRegex = Regex("^[\\s\\-–—·•|:,]+|[\\s\\-–—·•|:,]+$")
+    private val rankTokenRegex = Regex("#\\d+\\s*(?:[·•:-]\\s*)?")
 
     private fun normalizeText(value: String): String =
         value.trim().lowercase(java.util.Locale.ROOT).replace(whitespaceRegex, " ")
+
+    fun stripAnkerEufy(value: String): String {
+        if (value.isBlank()) return ""
+        return ankerEufyRegex.replace(value, " ")
+            .replace(whitespaceRegex, " ")
+            .replace(edgeSeparatorsRegex, "")
+            .trim()
+    }
+
+    fun stripRankPrefix(value: String): String {
+        if (value.isBlank()) return ""
+        return rankTokenRegex.replace(value, "")
+            .replace(whitespaceRegex, " ")
+            .trim()
+    }
 
     fun isRinging(title: String, caption: String, searchText: String): Boolean {
         val combined = normalizeText("$title $caption $searchText")
@@ -248,13 +269,15 @@ object CameraPriorityMatcher {
             matchLabel.contains(" · ") -> matchLabel.substringAfter(" · ").trim().takeIf { it.isNotEmpty() }
             matchLabel.startsWith("Ringing #1 ", ignoreCase = true) ->
                 matchLabel.substringAfter("Ringing #1 ").trim().takeIf { it.isNotEmpty() }
-            else -> null
+            matchLabel.startsWith("Ringing ", ignoreCase = true) ->
+                matchLabel.substringAfter("Ringing ").trim().takeIf { it.isNotEmpty() }
+            else -> stripRankPrefix(matchLabel).takeIf { it.isNotEmpty() && !it.equals("Unranked", ignoreCase = true) }
         }
     }
 
     /**
      * Formats the concise headline for a winning or listed event, e.g.
-     * "#1 Walkway" or "Ringing #1 Doorbell" when a notification contains "ringing".
+     * "Walkway" or "Ringing Doorbell" when a notification contains "ringing".
      */
     fun formatEventLabel(event: CameraEventEntity, matchedTitle: String? = null): String {
         val cleanMatched = matchedTitle?.trim()?.takeIf { it.isNotEmpty() }
@@ -265,13 +288,10 @@ object CameraPriorityMatcher {
             } else {
                 "Doorbell"
             }
-            return "Ringing #1 $ringLabel"
+            return "Ringing $ringLabel"
         }
-        val baseLabel = cleanMatched ?: event.cameraZone.trim().ifEmpty { "Alert" }
-        return if (event.priorityRank > 0) {
-            "#${event.priorityRank} $baseLabel"
-        } else {
-            baseLabel
+        return stripAnkerEufy(cleanMatched ?: event.cameraZone).ifEmpty {
+            stripRankPrefix(event.cameraZone).ifEmpty { "Alert" }
         }
     }
 
@@ -337,7 +357,7 @@ object CameraPriorityMatcher {
                 matchedTitlesByEventId[ev.id] = priority.title
                 ev.copy(
                     priorityRank = rank,
-                    matchLabel = "#$rank · ${priority.title}"
+                    matchLabel = priority.title
                 )
             } else {
                 ev.copy(
@@ -379,7 +399,7 @@ object CameraPriorityMatcher {
             } else {
                 "Doorbell"
             }
-            val headline = "Ringing #1 $ringLabel"
+            val headline = "Ringing $ringLabel"
             val promotedEvents = rankedEvents.map { ev ->
                 if (ev.id == ringingWinner.id) {
                     ev.copy(
@@ -432,7 +452,7 @@ object CameraPriorityMatcher {
             PrioritySelectionResult(
                 bestEventId = winner.id,
                 movementSummary = summary,
-                selectionRationale = "Priority #${winner.priorityRank} · $winnerLabel chosen$overNote.",
+                selectionRationale = "$winnerLabel chosen$overNote.",
                 updatedEvents = rankedEvents
             )
         } else {

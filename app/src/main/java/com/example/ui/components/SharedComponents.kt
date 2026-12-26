@@ -257,7 +257,9 @@ fun FrameInspectorSheet(
                                 text = if (isManualCover) {
                                     stringResource(R.string.badge_manual_cover)
                                 } else {
-                                    event.matchLabel.ifBlank { "Priority Cover" }
+                                    com.example.data.CameraPriorityMatcher.stripRankPrefix(
+                                        com.example.data.CameraPriorityMatcher.stripAnkerEufy(event.matchLabel)
+                                    ).ifBlank { "Priority Cover" }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ObsidianCanvas,
@@ -289,15 +291,18 @@ fun FrameInspectorSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = event.cameraZone,
+                            text = com.example.data.CameraPriorityMatcher.stripAnkerEufy(event.cameraZone)
+                                .ifBlank { event.cameraZone },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    PriorityPill(
-                        label = if (event.priorityRank > 0) "Rank #${event.priorityRank}" else "Unranked",
-                        accent = if (event.priorityRank > 0) ClearEmerald else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (event.priorityRank == 1) {
+                        PriorityPill(
+                            label = "Top Priority",
+                            accent = ClearEmerald
+                        )
+                    }
                 }
             }
 

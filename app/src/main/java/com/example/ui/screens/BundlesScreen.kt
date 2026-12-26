@@ -572,15 +572,20 @@ private fun AlertBundleCard(
                     Spacer(modifier = Modifier.width(12.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
+                        val displayTitle = com.example.data.CameraPriorityMatcher.stripRankPrefix(
+                            com.example.data.CameraPriorityMatcher.stripAnkerEufy(bundle.title)
+                        ).ifBlank { "Alert" }
                         Text(
-                            text = bundle.title,
+                            text = displayTitle,
                             style = MaterialTheme.typography.titleMedium,
                             color = if (isRinging) SignalAmber else MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val subtitleText = best?.caption?.trim().orEmpty()
+                        val subtitleText = com.example.data.CameraPriorityMatcher.stripAnkerEufy(
+                            best?.caption.orEmpty()
+                        )
                         if (subtitleText.isNotEmpty()) {
                             Text(
                                 text = subtitleText,
@@ -774,14 +779,19 @@ private fun AlertBundleCard(
                             verticalAlignment = Alignment.Bottom
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                val heroTitle = com.example.data.CameraPriorityMatcher.stripRankPrefix(
+                                    com.example.data.CameraPriorityMatcher.stripAnkerEufy(bundle.title)
+                                ).ifBlank { "Alert" }
                                 Text(
-                                    text = bundle.title,
+                                    text = heroTitle,
                                     style = MaterialTheme.typography.titleLarge,
                                     color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                val subtitleText = best?.caption?.trim().orEmpty()
+                                val subtitleText = com.example.data.CameraPriorityMatcher.stripAnkerEufy(
+                                    best?.caption.orEmpty()
+                                )
                                 if (subtitleText.isNotEmpty()) {
                                     Text(
                                         text = subtitleText,
@@ -830,8 +840,13 @@ private fun AlertBundleCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (best != null && best.priorityRank > 0) {
+                                val coverLabel = com.example.data.CameraPriorityMatcher.stripRankPrefix(
+                                    com.example.data.CameraPriorityMatcher.stripAnkerEufy(best.matchLabel)
+                                ).ifBlank {
+                                    com.example.data.CameraPriorityMatcher.stripAnkerEufy(best.cameraZone)
+                                }
                                 PriorityPill(
-                                    label = "Cover: ${best.matchLabel}",
+                                    label = "Cover: $coverLabel",
                                     accent = if (isRinging) SignalAmber else ClearEmerald
                                 )
                             }
@@ -1145,13 +1160,16 @@ private fun TimelineEventRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Text(
-                text = event.caption,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            val cleanCaption = com.example.data.CameraPriorityMatcher.stripAnkerEufy(event.caption)
+            if (cleanCaption.isNotEmpty()) {
+                Text(
+                    text = cleanCaption,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Spacer(modifier = Modifier.height(4.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1160,7 +1178,7 @@ private fun TimelineEventRow(
             ) {
                 if (event.priorityRank == 1 || (isBest && event.priorityRank <= 1)) {
                     PriorityPill(
-                        label = if (event.priorityRank == 1) "Priority #1" else "Cover",
+                        label = if (event.priorityRank == 1) "Top Priority" else "Cover",
                         accent = ClearEmerald
                     )
                 } else {

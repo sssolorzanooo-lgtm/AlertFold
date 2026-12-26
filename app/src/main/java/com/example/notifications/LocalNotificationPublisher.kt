@@ -170,9 +170,13 @@ class LocalNotificationPublisher(private val context: Context) {
             EventActionVault.getPendingIntent(it.id, it.sourceKey)
         } ?: fallbackBundlePendingIntent
 
-        val summaryTitle = CameraPriorityMatcher.formatHeadlineForBest(best)
-            .ifBlank { best?.cameraZone?.ifBlank { bundle.title } ?: bundle.title }
-        val collapsedSubtitle = best?.caption?.trim().orEmpty()
+        val summaryTitle = CameraPriorityMatcher.stripRankPrefix(
+            CameraPriorityMatcher.stripAnkerEufy(
+                CameraPriorityMatcher.formatHeadlineForBest(best)
+                    .ifBlank { best?.cameraZone?.ifBlank { bundle.title } ?: bundle.title }
+            )
+        ).ifBlank { "Alert" }
+        val collapsedSubtitle = CameraPriorityMatcher.stripAnkerEufy(best?.caption.orEmpty())
         val winnerSubtitle = collapsedSubtitle
 
         val timeFmt = DateFormat.getTimeFormat(context)
@@ -262,11 +266,14 @@ class LocalNotificationPublisher(private val context: Context) {
                     } else {
                         setImageViewResource(rowIds.thumbId, R.drawable.ic_stat_alertfold)
                     }
-                    val rankPrefix = if (ev.priorityRank > 0) "#${ev.priorityRank} · " else ""
-                    setTextViewText(rowIds.titleId, "$rankPrefix${ev.cameraZone}")
+                    val rowTitle = CameraPriorityMatcher.stripRankPrefix(
+                        CameraPriorityMatcher.stripAnkerEufy(ev.cameraZone)
+                    ).ifBlank { "Alert" }
+                    setTextViewText(rowIds.titleId, rowTitle)
                     setTextViewText(
                         rowIds.captionId,
-                        ev.caption.ifBlank { "Tap to open event" }
+                        CameraPriorityMatcher.stripAnkerEufy(ev.caption)
+                            .ifBlank { "Tap to open event" }
                     )
                     setTextViewText(rowIds.timeId, timeFmt.format(Date(ev.capturedAtMillis)))
 
@@ -320,7 +327,11 @@ class LocalNotificationPublisher(private val context: Context) {
                 .setSummaryText(winnerSubtitle)
                 .also { inbox ->
                     events.forEach { ev ->
-                        inbox.addLine("${ev.cameraZone}: ${ev.caption}")
+                        val lineTitle = CameraPriorityMatcher.stripRankPrefix(
+                            CameraPriorityMatcher.stripAnkerEufy(ev.cameraZone)
+                        ).ifBlank { "Alert" }
+                        val lineCaption = CameraPriorityMatcher.stripAnkerEufy(ev.caption)
+                        inbox.addLine(if (lineCaption.isNotEmpty()) "$lineTitle: $lineCaption" else lineTitle)
                     }
                 }
         }
